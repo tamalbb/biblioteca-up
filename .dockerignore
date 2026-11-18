@@ -1,0 +1,12 @@
+.git
+.github
+.vscode
+.claude
+.data
+.env
+.env.*
+node_modules
+pruebas
+server/test
+*.md
+*.log

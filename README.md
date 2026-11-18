@@ -20,6 +20,16 @@ Sin `DATABASE_URL`, en desarrollo los datos se guardan con PGlite en `.data/` y 
 - La interfaz consulta cambios cada 20 segundos y al volver a la pestaña.
 - La revisión de préstamos corre cada hora y los correos salen desde una bandeja con reintentos.
 
+## Publicación
+
+El `Dockerfile` sirve para cualquier servicio que ejecute contenedores. Necesitas:
+
+1. Una base PostgreSQL administrada con respaldos automáticos activados.
+2. Un proveedor de correo con acceso SMTP y un remitente verificado.
+3. Un servicio de hosting con https y estas variables: `DATABASE_URL`, `DATABASE_SSL`, `APP_URL`, `APP_TIMEZONE`, `SETUP_TOKEN`, `SMTP_URL`, `MAIL_FROM` y `TRUST_PROXY=1`.
+
+El servicio debe usar `/health` como comprobación de estado. Las migraciones se aplican al arrancar. Al abrir el sistema por primera vez, crea la cuenta administradora con el código de `SETUP_TOKEN`.
+
 ## Pruebas
 
 ```powershell
