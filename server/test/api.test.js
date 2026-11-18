@@ -41,7 +41,13 @@ async function setup(overrides) {
   };
   const state = async function (token) { return (await call('GET', '/api/state', { token: token })).body; };
   let seq = 0;
-  async function visitor(label) {
+  async function verificationToken(email) {
+    const rows = (await database.query(
+      `SELECT body FROM email_outbox WHERE to_email = $1 AND body LIKE '%verificar?token=%' ORDER BY created_at DESC`, [email]
+    )).rows;
+    return rows.length ? /token=([\w-]+)/.exec(rows[0].body)[1] : null;
+  }
+  async function visitor(label, options) {
     seq++;
     const email = (label || 'visitante') + seq + '@correo.mx';
     const res = await call('POST', '/api/auth/register', { body: {
@@ -49,6 +55,10 @@ async function setup(overrides) {
       idType: 'INE', idNumber: 'IDENT' + String(seq).padStart(4, '0')
     } });
     assert.equal(res.status, 201);
+    if (!options || options.verify !== false) {
+      const verified = await call('POST', '/api/email/verify', { body: { token: await verificationToken(email) } });
+      assert.equal(verified.status, 204);
+    }
     return { token: res.token, id: res.body.user.id, email: email };
   }
   async function admin() {
@@ -73,7 +83,7 @@ async function setup(overrides) {
     assert.equal(res.status, 200, JSON.stringify(res.body));
     return res.body.result;
   }
-  return { app, ctx, database, clock, sent, mailer, call, command, state, visitor, admin, book, loan, dates,
+  return { app, ctx, database, clock, sent, mailer, call, command, state, visitor, verificationToken, admin, book, loan, dates,
     close: async function () { await app.close(); await database.close(); } };
 }
 
@@ -290,16 +300,18 @@ suite('la revisión automática funciona sin nadie conectado y avisa por correo'
 
 suite('los correos fallidos se reintentan y no conservan el contenido al enviarse', async function (t) {
   const user = await t.visitor();
+  const total = (await t.database.query('SELECT count(*)::int AS n FROM email_outbox')).rows[0].n;
+  assert.ok(total >= 2);
   t.mailer.fail = true;
   assert.equal(await deliverPending(t.database, t.mailer, t.ctx.now), 0);
   assert.equal(await deliverPending(t.database, t.mailer, t.ctx.now), 0);
-  let row = (await t.database.query('SELECT status, attempts FROM email_outbox')).rows[0];
-  assert.deepEqual([row.status, row.attempts], ['pending', 1]);
+  let rows = (await t.database.query('SELECT status, attempts FROM email_outbox')).rows;
+  assert.ok(rows.every(function (row) { return row.status === 'pending' && row.attempts === 1; }));
   t.mailer.fail = false;
   t.clock.at += 2 * 60000;
-  assert.equal(await deliverPending(t.database, t.mailer, t.ctx.now), 1);
-  row = (await t.database.query('SELECT status, body FROM email_outbox')).rows[0];
-  assert.deepEqual([row.status, row.body], ['sent', '']);
+  assert.equal(await deliverPending(t.database, t.mailer, t.ctx.now), total);
+  rows = (await t.database.query('SELECT status, body FROM email_outbox')).rows;
+  assert.ok(rows.every(function (row) { return row.status === 'sent' && row.body === ''; }));
   assert.equal(t.sent[0].to, user.email);
 });
 
@@ -329,6 +341,70 @@ suite('limita los intentos de acceso por dirección', async function (t) {
   for (let i = 0; i < 4; i++) statuses.push((await t.call('POST', '/api/auth/login', { body: { email: 'a@b.mx', password: 'x' } })).status);
   assert.deepEqual(statuses, [401, 401, 401, 429]);
 }, { authRateLimit: 3 });
+
+suite('hay que confirmar el correo para solicitar y el enlace es de un solo uso', async function (t) {
+  const adm = await t.admin();
+  const bookId = await t.book(adm.token, 1);
+  const user = await t.visitor('nueva', { verify: false });
+  assert.equal((await t.state(user.token)).users[0].emailVerified, false);
+  const blocked = await t.command(user.token, 'requestLoan', Object.assign({ bookId: bookId }, t.dates()));
+  assert.equal(blocked.status, 422);
+  assert.match(blocked.body.error.message, /Confirma tu correo/);
+  const stored = await t.database.query('SELECT token_hash FROM email_verifications');
+  const token = await t.verificationToken(user.email);
+  assert.ok(stored.rows.every(function (row) { return row.token_hash !== token; }));
+
+  assert.equal((await t.call('POST', '/api/email/verify', { body: { token: 'inventado' } })).status, 422);
+  assert.equal((await t.call('POST', '/api/email/verify', { body: { token: token } })).status, 204);
+  assert.equal((await t.call('POST', '/api/email/verify', { body: { token: token } })).status, 422);
+  assert.equal((await t.state(user.token)).users[0].emailVerified, true);
+  await t.loan(user.token, bookId);
+});
+
+suite('el enlace de confirmación vence y se puede reenviar con moderación', async function (t) {
+  const user = await t.visitor('tarde', { verify: false });
+  const first = await t.verificationToken(user.email);
+  assert.equal((await t.call('POST', '/api/email/resend')).status, 401);
+  assert.equal((await t.call('POST', '/api/email/resend', { token: user.token, body: {} })).status, 202);
+  assert.equal(await t.verificationToken(user.email), first, 'no se reenvía de inmediato');
+  t.clock.at += 61000;
+  assert.equal((await t.call('POST', '/api/email/resend', { token: user.token, body: {} })).status, 202);
+  const second = await t.verificationToken(user.email);
+  assert.notEqual(second, first);
+  assert.equal((await t.call('POST', '/api/email/verify', { body: { token: first } })).status, 422, 'el anterior deja de valer');
+  t.clock.at += 25 * 3600000;
+  assert.equal((await t.call('POST', '/api/email/verify', { body: { token: second } })).status, 422);
+});
+
+suite('cambiar el correo exige confirmarlo y avisa a la dirección anterior', async function (t) {
+  const adm = await t.admin();
+  const bookId = await t.book(adm.token, 2);
+  const user = await t.visitor('cambio');
+  await t.call('POST', '/api/password/forgot', { body: { email: user.email } });
+  const resetMail = (await t.database.query(`SELECT body FROM email_outbox WHERE subject LIKE 'Restablece%'`)).rows[0].body;
+  const resetToken = /token=([\w-]+)/.exec(resetMail)[1];
+
+  assert.equal((await t.command(user.token, 'updateProfile', { email: 'nuevo@correo.mx' })).status, 200);
+  assert.equal((await t.state(user.token)).users[0].emailVerified, false);
+  assert.equal((await t.command(user.token, 'requestLoan', Object.assign({ bookId: bookId }, t.dates()))).status, 422);
+  const notice = await t.database.query(`SELECT 1 FROM email_outbox WHERE to_email = $1 AND subject LIKE 'Cambio de correo%'`, [user.email]);
+  assert.equal(notice.rows.length, 1);
+  assert.equal((await t.call('POST', '/api/password/reset', { body: { token: resetToken, password: 'Robada2027' } })).status, 422,
+    'el enlace enviado al correo anterior deja de servir');
+
+  const token = await t.verificationToken('nuevo@correo.mx');
+  assert.equal((await t.call('POST', '/api/email/verify', { body: { token: token } })).status, 204);
+  await t.loan(user.token, bookId);
+});
+
+suite('restablecer la contraseña por correo también confirma la dirección', async function (t) {
+  const user = await t.visitor('olvido', { verify: false });
+  await t.call('POST', '/api/password/forgot', { body: { email: user.email } });
+  const mail = (await t.database.query(`SELECT body FROM email_outbox WHERE subject LIKE 'Restablece%'`)).rows[0].body;
+  assert.equal((await t.call('POST', '/api/password/reset', { body: { token: /token=([\w-]+)/.exec(mail)[1], password: 'Recuperada2027' } })).status, 204);
+  const login = await t.call('POST', '/api/auth/login', { body: { email: user.email, password: 'Recuperada2027' } });
+  assert.equal((await t.state(login.token)).users[0].emailVerified, true);
+});
 
 suite('publica la interfaz sin exponer el resto del proyecto', async function (t) {
   const page = await t.call('GET', '/');

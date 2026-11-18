@@ -147,6 +147,11 @@
     }, [leaveSession]);
 
     useEffect(function () {
+      const notice = B.store.takeStartupNotice();
+      if (notice) notify(notice.message, notice.tone);
+    }, [notify]);
+
+    useEffect(function () {
       return B.store.onSessionLost(function () {
         leaveSession('Tu sesión terminó. Inicia sesión de nuevo.');
       });

@@ -53,7 +53,7 @@
             ${limit.penalty > 0 ? html`<${Badge} tone="amber">Límite reducido<//>` : null}
           </div>
           <div className="detail-grid mt-12">
-            <div><div className="detail-label">Correo</div><div className="detail-value">${user.email}</div></div>
+            <div><div className="detail-label">Correo</div><div className="detail-value">${user.email}${user.emailVerified === false ? ' (sin confirmar)' : ''}</div></div>
             <div><div className="detail-label">Teléfono</div><div className="detail-value">${user.phone || 'No registrado'}</div></div>
             <div><div className="detail-label">Carrera</div><div className="detail-value">${user.career || 'No registrada'}</div></div>
             <div><div className="detail-label">Institución</div><div className="detail-value">${user.institution || 'Institución propia'}</div></div>

@@ -21,6 +21,7 @@
   let revision = null;
   let connectionError = '';
   let resetToken = '';
+  let startupNotice = null;
   let syncTimer = null;
 
   function anonymousDb() {
@@ -139,18 +140,29 @@
   S.needsSetup = function () { return !!publicInfo.needsSetup; };
   S.sweep = function () { return 0; };
 
-  function takeResetToken() {
-    const match = /^#\/?restablecer\?token=([\w-]+)$/.exec(global.location.hash || '');
-    if (!match) return '';
+  function takeLinkToken() {
+    const match = /^#\/?(restablecer|verificar)\?token=([\w-]+)$/.exec(global.location.hash || '');
+    if (!match) return null;
     // El enlace sale del historial en cuanto se abre.
     global.history.replaceState(null, '', global.location.pathname);
-    return match[1];
+    return { kind: match[1], token: match[2] };
+  }
+
+  async function confirmEmail(token) {
+    try {
+      await request('POST', '/api/email/verify', { token: token });
+      startupNotice = { message: 'Tu correo quedó confirmado.', tone: 'success' };
+    } catch (err) {
+      startupNotice = { message: err.message, tone: 'error' };
+    }
   }
 
   async function init() {
-    resetToken = takeResetToken();
+    const link = takeLinkToken();
+    resetToken = link && link.kind === 'restablecer' ? link.token : '';
     await refreshPublicInfo();
     state = { db: anonymousDb(), sessionUserId: null };
+    if (link && link.kind === 'verificar') await confirmEmail(link.token);
     if (!resetToken) {
       try {
         await refresh();
@@ -203,6 +215,14 @@
     publicInfo: function () { return publicInfo; },
     resetToken: function () { return resetToken; },
     clearResetToken: function () { resetToken = ''; emit(); },
+    takeStartupNotice: function () {
+      const notice = startupNotice;
+      startupNotice = null;
+      return notice;
+    },
+    resendVerification: function () {
+      return request('POST', '/api/email/resend', {});
+    },
     requestPasswordReset: function (email) {
       return request('POST', '/api/password/forgot', { email: email });
     },

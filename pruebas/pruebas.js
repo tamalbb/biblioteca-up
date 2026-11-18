@@ -823,6 +823,15 @@
       eq(bookById('book_10').copiesTotal, total - 1, 'Volver a cargar no descuenta otra vez');
     });
 
+    test('AL. Un correo sin confirmar impide solicitar y cambiarlo exige confirmarlo', function () {
+      const id = newVisitor();
+      S.updateProfile(id, { email: 'correo.nuevo' + environment + '@correo.mx' });
+      eq(userById(id).emailVerified, false);
+      fails(function () { request(id, 'book_13'); }, 'Confirma tu correo');
+      S.updateProfile('usr_admin', { email: 'admin.nuevo@biblioup.mx' });
+      ok(userById('usr_admin').emailVerified !== false, 'El personal no requiere confirmación');
+    });
+
     function findBookCover(id) {
       const book = db().books.find(function (b) { return b.id === id; });
       return book ? book.cover : null;

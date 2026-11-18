@@ -11,6 +11,7 @@ async function runMaintenance(ctx) {
   await ctx.database.query(
     'DELETE FROM sessions WHERE expires_at <= $1::text::timestamptz OR idle_expires_at <= $1::text::timestamptz', [nowIso]);
   await ctx.database.query('DELETE FROM password_resets WHERE expires_at <= $1::text::timestamptz', [nowIso]);
+  await ctx.database.query('DELETE FROM email_verifications WHERE expires_at <= $1::text::timestamptz', [nowIso]);
   await ctx.database.query(`DELETE FROM email_outbox WHERE status = 'sent' AND sent_at <= $1::text::timestamptz`, [cutoff]);
   return swept.result;
 }

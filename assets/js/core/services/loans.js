@@ -71,6 +71,7 @@
     if (user.status === 'pendiente') return { ok: false, message: 'Tu cuenta está pendiente de validación por la biblioteca.' };
     if (user.status === 'rechazado') return { ok: false, message: 'Tu registro fue rechazado. Acude a la biblioteca para revisar tu caso.' };
     if (user.status !== 'activo') return { ok: false, message: 'Tu cuenta no está habilitada para solicitar préstamos.' };
+    if (user.emailVerified === false) return { ok: false, message: 'Confirma tu correo electrónico para solicitar préstamos.' };
 
     if (hasOutstandingIssue(database, user.id)) {
       return { ok: false, message: 'Tienes un préstamo vencido o un ejemplar sin devolver. Regulariza tu situación para solicitar otro libro.' };

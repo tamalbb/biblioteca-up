@@ -76,6 +76,7 @@ pruebas/                   Suite de pruebas de la lógica
 
 ## Reglas de préstamo
 
+- Para solicitar libros hay que confirmar el correo con el enlace enviado al registrarse. Cambiar el correo exige confirmarlo de nuevo.
 - Una solicitud sin autorizar se cancela automáticamente al pasar su fecha de recogida, y libera el cupo del usuario.
 - Al registrar el pago de la multa de un ejemplar no devuelto, ese ejemplar se descuenta del inventario. Si aparece después, al registrar su devolución vuelve al catálogo.
 

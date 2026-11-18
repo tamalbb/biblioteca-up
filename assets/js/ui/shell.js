@@ -495,6 +495,35 @@
     </div>`;
   }
 
+  function EmailNotice() {
+    const app = useApp();
+    const [sending, setSending] = useState(false);
+    if (app.user.emailVerified !== false) return null;
+
+    async function resend() {
+      setSending(true);
+      try {
+        await B.store.resendVerification();
+        app.notify('Si pasó más de un minuto desde el último envío, te mandamos un enlace nuevo.', 'success');
+      } catch (err) {
+        app.notify(err.message, 'error');
+      } finally {
+        setSending(false);
+      }
+    }
+
+    return html`<div className="callout callout--warn mb-16" role="status">
+      <${Icon} name="mail" size=${19} />
+      <div className="grow">
+        <strong>Confirma tu correo</strong>
+        Enviamos un enlace a ${app.user.email}. Lo necesitas para solicitar préstamos. Si el correo es incorrecto, corrígelo en tu perfil.
+      </div>
+      <button type="button" className="btn btn--secondary btn--sm" disabled=${sending} onClick=${resend}>
+        ${sending ? 'Enviando…' : 'Reenviar enlace'}
+      </button>
+    </div>`;
+  }
+
   // app.js ya normalizó la ruta según el rol; aquí solo se elige la vista.
   function Router() {
     const app = useApp();
@@ -542,6 +571,7 @@
       <div className="shell-main">
         <${Topbar} counts=${counts} onMenu=${function () { setDrawer(true); }} />
         <main className="content" id="contenido" tabIndex="-1">
+          <${EmailNotice} />
           <${Router} key=${app.route} />
         </main>
       </div>

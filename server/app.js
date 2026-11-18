@@ -12,6 +12,7 @@ const { COMMANDS, execute } = require('./domain/commands');
 const { publicUser, stateFor } = require('./domain/views');
 const { queueEmail } = require('./domain/repository');
 const { createSessions, newToken, hashToken } = require('./auth/sessions');
+const { createVerification } = require('./auth/verification');
 
 const COOKIE = 'biblio_sid';
 const MAX_PASSWORD = 128;
@@ -49,12 +50,13 @@ async function createContext(options) {
     now: now,
     core: core,
     engine: engine,
-    sessions: createSessions(options.config, now)
+    sessions: createSessions(options.config, now),
+    verification: createVerification(options.config, now)
   };
 }
 
 async function buildApp(ctx, options) {
-  const { config, database, engine, sessions, core } = ctx;
+  const { config, database, engine, sessions, verification, core } = ctx;
   const { H } = core;
   const app = Fastify({
     logger: options && options.logger !== undefined ? options.logger : { level: config.logLevel },
@@ -138,6 +140,10 @@ async function buildApp(ctx, options) {
     return async function (q, userId) { holder.token = await sessions.create(q, userId); };
   }
 
+  function mailIdentity(api, user) {
+    return { id: user.id, name: user.name, email: user.email, library: api.S._shared.db().settings.libraryName };
+  }
+
   async function userResponse(userId) {
     const read = await engine.read(userId, function (api) { return api.C.findUser(api.S._shared.db(), userId); });
     return { user: publicUser(read.result) };
@@ -183,9 +189,58 @@ async function buildApp(ctx, options) {
   app.post('/api/auth/register', { config: strictLimit }, async function (req, reply) {
     const body = bodyOf(req);
     const holder = {};
-    const done = await engine.write(null, function (api) { return api.S.registerUser(body); }, { after: createSessionAfter(holder) });
+    let created = null;
+    const done = await engine.write(null, function (api) {
+      const userId = api.S.registerUser(body);
+      api.B.store.transaction(function (draft) { api.C.requireUser(draft, userId).emailVerified = false; });
+      created = mailIdentity(api, api.C.findUser(api.S._shared.db(), userId));
+      return userId;
+    }, {
+      after: async function (q, userId) {
+        holder.token = await sessions.create(q, userId);
+        await verification.issue(q, created);
+      }
+    });
     setSessionCookie(reply, holder.token);
     return reply.code(201).send(await userResponse(done.result));
+  });
+
+  app.post('/api/email/verify', { config: strictLimit }, async function (req, reply) {
+    const token = String(bodyOf(req).token || '');
+    await engine.write(null, function (api, row) {
+      api.B.store.transaction(function (draft) {
+        const target = api.C.requireUser(draft, row.user_id);
+        H.assert(target.email === row.email, 'El enlace ya no corresponde a tu correo. Solicita uno nuevo.', 'VERIFY_INVALID');
+        target.emailVerified = true;
+        target.emailVerifiedAt = H.nowISO();
+        api.C.notify(draft, target.id, {
+          kind: 'verificacion', title: 'Correo confirmado', message: 'Tu correo quedó confirmado.'
+        });
+        api.C.addAudit(draft, { id: target.id, name: target.name }, 'correo confirmado', 'user', target.id, target.email + '.');
+      });
+    }, {
+      prepare: async function (q) {
+        const row = await verification.find(q, token);
+        H.assert(row, 'El enlace no es válido o ya venció. Solicita uno nuevo desde tu cuenta.', 'VERIFY_INVALID');
+        return row;
+      },
+      after: function (q, _result, row) { return verification.consume(q, row.user_id); }
+    });
+    return reply.code(204).send();
+  });
+
+  app.post('/api/email/resend', { config: strictLimit }, async function (req, reply) {
+    const userId = await requireSession(req);
+    const read = await engine.read(userId, function (api) {
+      const user = api.C.findUser(api.S._shared.db(), userId);
+      return user && user.emailVerified === false ? mailIdentity(api, user) : null;
+    });
+    if (read.result) {
+      await database.tx(async function (q) {
+        if (!(await verification.recentlySent(q, userId))) await verification.issue(q, read.result);
+      });
+    }
+    return reply.code(202).send({ ok: true });
   });
 
   app.post('/api/auth/login', { config: strictLimit }, async function (req, reply) {
@@ -254,7 +309,9 @@ async function buildApp(ctx, options) {
       api.B.store.transaction(function (draft) {
         const target = api.C.requireUser(draft, userId);
         Object.assign(target, record, {
-          mustChangePassword: false, passwordChangedAt: H.nowISO(), failedLogins: 0, lockedUntil: null
+          mustChangePassword: false, passwordChangedAt: H.nowISO(), failedLogins: 0, lockedUntil: null,
+          // El enlace llegó a este correo: también demuestra que es de la persona.
+          emailVerified: true
         });
         api.C.notify(draft, userId, {
           kind: 'cuenta', title: 'Contraseña actualizada',
@@ -305,12 +362,30 @@ async function buildApp(ctx, options) {
     H.assert(command, 'La operación no existe.', 'COMMAND_NOT_FOUND');
     const args = bodyOf(req).args;
     const token = req.cookies[COOKIE];
+    let emailChange = null;
     const done = await engine.write(userId, function (api) {
-      return execute(api, name, command, userId, args);
+      const before = api.C.findUser(api.S._shared.db(), userId);
+      const result = execute(api, name, command, userId, args);
+      const after = api.C.findUser(api.S._shared.db(), userId);
+      if (before.email !== after.email) {
+        emailChange = { previous: before.email, verified: after.emailVerified !== false, user: mailIdentity(api, after) };
+      }
+      return result;
     }, {
       after: async function (q) {
         if (command.revokeOtherSessions) await sessions.revokeForUser(q, userId, token);
         if (command.revokeTargetSessions) await sessions.revokeForUser(q, args[0]);
+        if (!emailChange) return;
+        // Un enlace enviado al correo anterior ya no debe dar acceso.
+        await q.query('DELETE FROM password_resets WHERE user_id = $1', [userId]);
+        await verification.consume(q, userId);
+        if (!emailChange.verified) await verification.issue(q, emailChange.user);
+        await queueEmail(q, {
+          to: emailChange.previous,
+          subject: 'Cambio de correo | ' + emailChange.user.library,
+          body: 'Hola, ' + emailChange.user.name + ':\n\nEl correo de tu cuenta se cambió por otro. ' +
+            'Si no fuiste tú, acude a la biblioteca.'
+        }, engine.nowIso());
       }
     });
     return { result: done.result === undefined ? null : done.result, revision: done.revision };

@@ -203,9 +203,9 @@
         });
         const user = B.store.getDb().users.find(function (u) { return u.id === userId; });
         if (user.status === 'pendiente') {
-          app.notify('Cuenta creada. Tu matrícula quedó pendiente de validación.', 'success');
+          app.notify('Cuenta creada. Confirma tu correo; tu matrícula quedó pendiente de validación.', 'success');
         } else {
-          app.notify('Cuenta creada. Ya puedes solicitar préstamos.', 'success');
+          app.notify('Cuenta creada. Confirma tu correo para solicitar préstamos.', 'success');
         }
         app.navigate('inicio');
       } catch (err) {

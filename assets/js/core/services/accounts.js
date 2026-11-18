@@ -90,6 +90,8 @@
     B.store.transaction(function (draft) {
       const target = requireUser(draft, userId);
       target.name = name;
+      // Un correo nuevo debe confirmarse otra vez.
+      if (target.email !== email && target.role !== 'admin') target.emailVerified = false;
       target.email = email;
       target.phone = phone;
       target.address = address;
