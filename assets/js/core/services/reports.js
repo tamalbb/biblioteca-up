@@ -53,7 +53,7 @@
     B.store.transaction(function (draft) {
       const target = draft.notifications.find(function (n) { return n.id === notificationId; });
       if (target) target.read = true;
-    });
+    }, { bestEffort: true }); // Abrir un aviso no debe fallar si no se puede guardar.
   }
 
   function markAllNotificationsRead(userId) {

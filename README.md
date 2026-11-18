@@ -37,7 +37,24 @@ La lógica de negocio se valida sin abrir el navegador:
 node pruebas/ejecutar.js
 ```
 
-La suite actual contiene 48 pruebas. También se puede abrir `pruebas/pruebas.html` para ejecutarlas en el navegador. El flujo de GitHub Actions ejecuta la misma suite en cada `push` y `pull request`.
+La suite actual contiene 56 pruebas. También se puede abrir `pruebas/pruebas.html` para ejecutarlas en el navegador. El flujo de GitHub Actions ejecuta la misma suite en cada `push` y `pull request`.
+
+## Servidor (en construcción)
+
+La carpeta `server/` contiene la API para el uso real con PostgreSQL. **La interfaz todavía no está conectada a ella**: `index.html` sigue guardando en el navegador.
+
+```powershell
+npm install
+npm start
+```
+
+Sin `DATABASE_URL`, en desarrollo los datos se guardan con PGlite en `.data/` y los correos aparecen en la consola. `.env.example` lista la configuración; en producción son obligatorias `DATABASE_URL`, `APP_URL` con https, `SETUP_TOKEN`, `SMTP_URL` y `MAIL_FROM`.
+
+- El servidor ejecuta las reglas de `assets/js/core` y toma el actor siempre de la sesión.
+- Las escrituras se serializan con un bloqueo de PostgreSQL. Cada usuario recibe únicamente sus propios datos.
+- La revisión de préstamos corre cada hora y los correos salen desde una bandeja con reintentos.
+
+`npm test` ejecuta las pruebas de la lógica y las de la API.
 
 ## Estructura
 
@@ -84,7 +101,13 @@ pruebas/                   Suite de pruebas de la lógica
 - `localStorage` guarda solo el texto y las claves de las imágenes; las fotografías y portadas se almacenan en IndexedDB. Si IndexedDB no está disponible, se conservan como data URL en `localStorage`.
 - Los respaldos JSON incluyen las imágenes cargadas en memoria y se pueden restaurar en otro navegador; al restaurarlos se vuelven a guardar en IndexedDB.
 - La aplicación está pensada para demostración y uso individual. Para uso multiusuario real se necesita un backend con autenticación y autorización en el servidor.
-- Si el navegador bloquea el almacenamiento o la base guardada está dañada, la aplicación muestra un aviso persistente y no conserva los cambios al cerrar.
+- Si el almacenamiento está lleno o bloqueado, la aplicación muestra un aviso persistente. Se puede iniciar sesión, consultar la información y exportar un respaldo, pero los cambios se rechazan hasta que se pueda volver a guardar.
+- Si la base guardada está dañada, se conserva una copia con el sufijo `.corrupt` cuando hay espacio, se muestra un aviso y se inicia una base nueva.
+
+## Reglas de préstamo
+
+- Una solicitud sin autorizar se cancela automáticamente al pasar su fecha de recogida, y libera el cupo del usuario.
+- Al registrar el pago de la multa de un ejemplar no devuelto, ese ejemplar se descuenta del inventario. Si aparece después, al registrar su devolución vuelve al catálogo.
 
 ## Documentación
 

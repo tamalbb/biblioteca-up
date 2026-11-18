@@ -706,6 +706,123 @@
       eq(book.coverPendingKey, '');
     });
 
+    function loanById(id) {
+      return db().loans.find(function (l) { return l.id === id; });
+    }
+
+    function bookById(id) {
+      return db().books.find(function (b) { return b.id === id; });
+    }
+
+    // Simula un navegador que rechaza las escrituras.
+    function withBrokenStorage(errorName, fn) {
+      const target = typeof Storage !== 'undefined' && localStorage instanceof Storage ? Storage.prototype : localStorage;
+      const original = target.setItem;
+      target.setItem = function () {
+        const error = new Error('Escritura rechazada');
+        error.name = errorName;
+        throw error;
+      };
+      try { fn(); } finally { target.setItem = original; }
+    }
+
+    ['QuotaExceededError', 'SecurityError'].forEach(function (errorName) {
+      test('AE. Se puede entrar y consultar sin poder guardar (' + errorName + ')', function () {
+        withBrokenStorage(errorName, function () {
+          const id = S.login('admin@biblioup.mx', '123456');
+          eq(id, 'usr_admin');
+          B.store.setSession(id);
+          ok(userById(id).lastLoginAt, 'El acceso se refleja en memoria');
+          includes(B.store.lastError(), 'exportar un respaldo', 'Debe avisarse del problema');
+          eq(B.store.sessionExpired(), false, 'La sesión sigue activa aunque no se haya guardado');
+          const note = S.notificationsFor(id).find(function (n) { return !n.read; });
+          ok(note, 'La cuenta de prueba debe tener avisos sin leer');
+          S.markNotificationRead(id, note.id);
+          fails(function () { S.updateProfile(id, { name: 'Nombre Nuevo' }); }, 'almacenamiento', 'Los cambios normales se rechazan');
+        });
+        S.updateProfile('usr_admin', { name: 'Nombre Nuevo' });
+        eq(B.store.lastError(), '', 'El aviso desaparece al volver a guardar');
+      });
+    });
+
+    test('AF. Sin poder guardar, la contraseña incorrecta sigue contando intentos', function () {
+      withBrokenStorage('QuotaExceededError', function () {
+        for (let i = 0; i < 4; i++) fails(function () { S.login('admin@biblioup.mx', 'malaClave' + i); }, 'no son correctos');
+        fails(function () { S.login('admin@biblioup.mx', 'malaClave9'); }, 'bloqueó');
+        fails(function () { S.login('admin@biblioup.mx', '123456'); }, 'Demasiados intentos');
+      });
+    });
+
+    test('AG. Una solicitud sin respuesta caduca al pasar su fecha de recogida', function () {
+      const id = newVisitor();
+      const loan = request(id, 'book_13');
+      S.sweep();
+      eq(loanById(loan.id).status, 'pendiente', 'El mismo día sigue pendiente');
+      B.store.setClock(function () { return new Date(baseClock.getTime() + H.DAY_MS); });
+      fails(function () { S.approveLoan('usr_admin', loan.id); }, 'ya pasó', 'No se aprueba con la fecha vencida');
+      S.sweep();
+      eq(loanById(loan.id).status, 'cancelado');
+      eq(loanById(loan.id).cancelledBy, 'system');
+      eq(S.limitInfo(db(), userById(id)).used, 0, 'El cupo del usuario se libera');
+      eq(S.notificationsFor(id).filter(function (n) { return n.title === 'Solicitud vencida'; }).length, 1);
+      const notifications = db().notifications.length;
+      S.sweep();
+      eq(db().notifications.length, notifications, 'La revisión no repite avisos');
+    });
+
+    test('AH. La revisión no escribe por préstamos con datos huérfanos', function () {
+      B.store.transaction(function (draft) {
+        draft.loans = [{ id: 'huerfano', status: 'pendiente', userId: 'nadie', bookId: 'ninguno', pickupDate: '2020-01-01', dueDate: '2020-01-10' }];
+      });
+      const stamp = db().meta.updatedAt;
+      B.store.setClock(function () { return new Date(baseClock.getTime() + H.DAY_MS); });
+      eq(S.sweep(), 0);
+      eq(db().meta.updatedAt, stamp, 'No debe guardarse nada');
+    });
+
+    test('AI. Un extravío saldado da de baja el ejemplar y permite archivar', function () {
+      const id = newVisitor();
+      const bookId = S.createBook('usr_admin', { title: 'Único ejemplar', author: 'Autora', category: 'Ciencia', topic: 'Física', genre: 'Académico', description: 'Descripción suficientemente larga.', copiesTotal: 1 });
+      const loan = deliveredLoan(id, bookId);
+      S.markLoanLost('usr_admin', loan.id, '');
+      fails(function () { S.setBookActive('usr_admin', bookId, false); }, 'No puedes archivar', 'Sin saldar sigue comprometido');
+      S.reactivateUser('usr_admin', id, { resolution: 'multa_pagada', note: 'Pago registrado en caja.' });
+      eq(bookById(bookId).copiesTotal, 0, 'El ejemplar perdido sale del inventario');
+      eq(S.committedCopies(db(), bookId), 0);
+      eq(S.availableCopies(db(), bookId), 0);
+      ok(db().audit.some(function (a) { return a.action === 'ejemplar dado de baja' && a.entityId === bookId; }));
+      S.setBookActive('usr_admin', bookId, false);
+      eq(bookById(bookId).active, false);
+    });
+
+    test('AJ. La baja no altera la disponibilidad y se revierte al recuperar el ejemplar', function () {
+      const id = newVisitor();
+      const total = bookById('book_10').copiesTotal;
+      const loan = deliveredLoan(id, 'book_10');
+      S.markLoanLost('usr_admin', loan.id, '');
+      const available = S.availableCopies(db(), 'book_10');
+      S.reactivateUser('usr_admin', id, { resolution: 'multa_pagada', note: 'Pago registrado en caja.' });
+      eq(bookById('book_10').copiesTotal, total - 1);
+      eq(S.availableCopies(db(), 'book_10'), available, 'Los disponibles no cambian al saldar');
+      S.returnLoan('usr_admin', loan.id, { condition: 'Buen estado' });
+      eq(bookById('book_10').copiesTotal, total, 'El ejemplar recuperado vuelve al inventario');
+      eq(S.availableCopies(db(), 'book_10'), available + 1);
+    });
+
+    test('AK. Los extravíos saldados anteriores se dan de baja una sola vez', function () {
+      const id = newVisitor();
+      const total = bookById('book_10').copiesTotal;
+      const loan = deliveredLoan(id, 'book_10');
+      const old = JSON.parse(JSON.stringify(db()));
+      const stored = old.loans.find(function (l) { return l.id === loan.id; });
+      stored.status = 'extraviado';
+      stored.settledAt = H.nowISO();
+      B.store.init({ data: old, storageKey: 'biblioup.test.baja.' + environment, sessionKey: 'biblioup.test.baja.s.' + environment, sessionUserId: null });
+      eq(bookById('book_10').copiesTotal, total - 1);
+      B.store.init({ data: JSON.parse(JSON.stringify(db())), sessionUserId: null });
+      eq(bookById('book_10').copiesTotal, total - 1, 'Volver a cargar no descuenta otra vez');
+    });
+
     function findBookCover(id) {
       const book = db().books.find(function (b) { return b.id === id; });
       return book ? book.cover : null;

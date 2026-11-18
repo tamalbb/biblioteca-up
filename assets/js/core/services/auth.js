@@ -72,7 +72,7 @@
           addAudit(draft, SYSTEM, 'acceso bloqueado temporalmente', 'user', target.id,
             MAX_LOGIN_ATTEMPTS + ' intentos fallidos de inicio de sesión para ' + target.email + '.');
         }
-      });
+      }, { bestEffort: true });
       throw H.AppError(locked
         ? 'Demasiados intentos fallidos. El acceso a esta cuenta se bloqueó durante ' + LOCK_MINUTES + ' minutos.'
         : 'El correo o la contraseña no son correctos.', locked ? 'LOGIN_LOCKED' : 'LOGIN_FAILED');
@@ -85,7 +85,7 @@
       target.lockedUntil = null;
       // Las cuentas creadas con el hash anterior se actualizan al entrar.
       if (check.legacy) Object.assign(target, H.passwordRecord(String(password)));
-    });
+    }, { bestEffort: true });
     return user.id;
   }
 

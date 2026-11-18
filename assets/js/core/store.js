@@ -16,6 +16,17 @@
   let state = { db: null, sessionUserId: null };
   let initialized = false;
   let lastError = '';
+  let storageWarning = '';
+  // Copia en memoria de la sesión: permite seguir trabajando aunque el
+  // navegador no deje escribirla en localStorage.
+  let memorySession = null;
+
+  const STORAGE_WARNING = 'El navegador no puede guardar datos en este momento. Puedes consultar la información y exportar un respaldo, pero los cambios se rechazarán hasta liberar espacio o habilitar el almacenamiento.';
+
+  function isQuotaError(err) {
+    return !!err && (err.name === 'QuotaExceededError' || err.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+      err.code === 22 || err.code === 1014);
+  }
 
   function clone(value) {
     if (typeof structuredClone === 'function') return structuredClone(value);
@@ -42,7 +53,8 @@
       global.localStorage.removeItem(test);
       return global.localStorage;
     } catch (err) {
-      return null;
+      // Lleno no es lo mismo que bloqueado: lo guardado se puede seguir leyendo.
+      return isQuotaError(err) ? global.localStorage : null;
     }
   }
 
@@ -80,14 +92,15 @@
   const SESSION_HOURS = 12;
 
   function saveSession() {
+    memorySession = state.sessionUserId ? {
+      userId: state.sessionUserId,
+      expiresAt: H.now().getTime() + SESSION_HOURS * 3600000
+    } : null;
     const store = storage();
     if (!store) return;
     try {
-      if (state.sessionUserId) {
-        store.setItem(sessionKey, JSON.stringify({
-          userId: state.sessionUserId,
-          expiresAt: H.now().getTime() + SESSION_HOURS * 3600000
-        }));
+      if (memorySession) {
+        store.setItem(sessionKey, JSON.stringify(memorySession));
       } else {
         store.removeItem(sessionKey);
       }
@@ -110,7 +123,10 @@
   }
 
   function sessionExpired() {
-    return !!state.sessionUserId && readSession() !== state.sessionUserId;
+    const userId = state.sessionUserId;
+    if (!userId) return false;
+    if (memorySession && memorySession.userId === userId && memorySession.expiresAt > H.now().getTime()) return false;
+    return readSession() !== userId;
   }
 
   function touchSession() {
@@ -129,10 +145,10 @@
     if (!store) throw H.AppError('El navegador no permite guardar datos. Revisa la configuración de almacenamiento.', 'STORAGE_UNAVAILABLE');
     try {
       store.setItem(dbKey, JSON.stringify(serializable(db)));
+      storageWarning = '';
     } catch (err) {
-      const quota = err && (err.name === 'QuotaExceededError' || err.code === 22);
       throw H.AppError(
-        quota
+        isQuotaError(err)
           ? 'El almacenamiento local del navegador está lleno. Exporta un respaldo y elimina datos que ya no necesites.'
           : 'No se pudieron guardar los cambios. Intenta de nuevo.',
         'STORAGE_WRITE'
@@ -272,6 +288,14 @@
       });
     });
 
+    // Datos anteriores: un extravío ya saldado da de baja su ejemplar una sola vez.
+    normalized.loans.forEach(function (loan) {
+      if (loan.status !== 'extraviado' || !loan.settledAt || loan.copyWrittenOff) return;
+      loan.copyWrittenOff = true;
+      const book = normalized.books.find(function (item) { return item.id === loan.bookId; });
+      if (book) book.copiesTotal = Math.max(0, book.copiesTotal - 1);
+    });
+
     normalized.notifications = uniqueById(list(db.notifications)).map(function (item) {
       return Object.assign({}, item, { title: text(item.title), message: text(item.message), read: !!item.read });
     });
@@ -385,7 +409,7 @@
   function loadFromStorage() {
     const store = storage();
     if (!store) {
-      lastError = 'El navegador bloquea el almacenamiento local. Los cambios no se conservarán al cerrar.';
+      storageWarning = STORAGE_WARNING;
       return null;
     }
     try {
@@ -405,6 +429,7 @@
     const opts = options || {};
     if (opts.storageKey) dbKey = opts.storageKey;
     if (opts.sessionKey) sessionKey = opts.sessionKey;
+    storageWarning = '';
 
     let db;
     if (opts.data) {
@@ -414,7 +439,7 @@
       if (!db) {
         const demo = !(B.config && B.config.demoMode === false);
         db = normalizeDb(demo ? migrateLegacy(B.data.createInitialDb()) : B.data.createEmptyDb());
-        try { persist(db); } catch (err) { lastError = err.message; }
+        try { persist(db); } catch (err) { storageWarning = STORAGE_WARNING; }
       }
     }
 
@@ -433,12 +458,20 @@
     if (!initialized || !state.db) throw H.AppError('La aplicación aún no está lista.', 'STORE_NOT_READY');
   }
 
-  function transaction(mutator) {
+  /* Con bestEffort el cambio se conserva en memoria aunque no pueda guardarse.
+     Solo es para datos de control como los del inicio de sesión: sin esto, un
+     almacenamiento lleno impediría entrar a exportar el respaldo. */
+  function transaction(mutator, options) {
     ensure();
     const draft = clone(state.db);
     const result = mutator(draft);
     draft.meta = Object.assign({}, draft.meta, { updatedAt: H.nowISO() });
-    persist(draft);
+    try {
+      persist(draft);
+    } catch (err) {
+      if (!options || !options.bestEffort) throw err;
+      storageWarning = STORAGE_WARNING;
+    }
     state = { db: draft, sessionUserId: state.sessionUserId };
     if (state.sessionUserId) saveSession();
     emit();
@@ -587,7 +620,7 @@
     reset: reset,
     setClock: setClock,
     resetClock: resetClock,
-    lastError: function () { return lastError; },
+    lastError: function () { return lastError || storageWarning; },
     keys: function () { return { db: dbKey, session: sessionKey }; }
   };
 })(window);

@@ -91,7 +91,8 @@
       });
       H.assert(!duplicate, 'Ese ISBN ya está registrado en otro libro.', 'ISBN_DUPLICATED');
     }
-    if (p.cover) {
+    // Conservar la portada actual no requiere validarla otra vez.
+    if (p.cover && !(existing && p.cover === existing.cover)) {
       H.assert(typeof p.cover === 'string' && /^data:image\/(jpeg|png|webp);base64,/.test(p.cover), 'La portada no tiene un formato válido.', 'COVER_INVALID');
       H.assert(H.dataUrlSizeKB(p.cover) <= 400, 'La portada es demasiado grande.', 'COVER_SIZE');
     }
@@ -174,7 +175,8 @@
     H.assert(book, 'No se encontró el libro.', 'BOOK_NOT_FOUND');
     if (!active) {
       const open = database.loans.filter(function (l) {
-        return l.bookId === bookId && OUT_STATUSES.concat(RESERVED_STATUSES, ['pendiente']).indexOf(l.status) >= 0;
+        return l.bookId === bookId &&
+          (C.holdsCopy(l) || RESERVED_STATUSES.concat(['pendiente']).indexOf(l.status) >= 0);
       }).length;
       H.assert(open === 0, 'No puedes archivar un libro con préstamos o solicitudes activas.', 'BOOK_COMMITTED');
     }

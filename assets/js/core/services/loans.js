@@ -105,7 +105,9 @@
     const dueDate = String(payload && payload.dueDate || '');
     const requestKey = String(payload && payload.requestKey || '');
 
-    const duplicateKey = requestKey && database.loans.find(function (l) { return l.requestKey === requestKey; });
+    const duplicateKey = requestKey && database.loans.find(function (l) {
+      return l.requestKey === requestKey && l.userId === userId;
+    });
     if (duplicateKey) return duplicateKey;
 
     validateLoanDates(pickupDate, dueDate, database.settings);
@@ -171,6 +173,7 @@
     const loan = findLoan(database, loanId);
     H.assert(loan, 'No se encontró la solicitud.', 'LOAN_NOT_FOUND');
     H.assert(loan.status === 'pendiente', 'Solo se pueden aprobar solicitudes pendientes.', 'LOAN_STATUS');
+    H.assert(!pendingExpired(loan, H.todayISO()), 'La fecha de recogida de esta solicitud ya pasó. El usuario debe solicitar el libro de nuevo.', 'PICKUP_PAST');
     const user = requireUser(database, loan.userId);
     H.assert(user.status === 'activo', 'La cuenta del usuario no está activa; no se puede aprobar la solicitud.', 'USER_INACTIVE');
     const book = findBook(database, loan.bookId);
@@ -340,6 +343,17 @@
       target.returnNotes = notes;
       target.recovered = recovered;
 
+      // Si el ejemplar ya se había dado de baja por multa, vuelve al inventario.
+      if (target.copyWrittenOff) {
+        target.copyWrittenOff = false;
+        const targetBook = findBook(draft, target.bookId);
+        if (targetBook) {
+          targetBook.copiesTotal = (Number(targetBook.copiesTotal) || 0) + 1;
+          addAudit(draft, actor, 'ejemplar reincorporado', 'book', targetBook.id,
+            '«' + targetBook.title + '»: se recuperó el ejemplar dado de baja (' + target.code + ').');
+        }
+      }
+
       const targetUser = requireUser(draft, target.userId);
       if (lateDays > 0 && !target.warningIssued && lateDays >= Number(draft.settings.graceDays)) {
         target.warningIssued = true;
@@ -435,6 +449,11 @@
     return Math.max(0, H.daysBetween(loan.dueDate, today));
   }
 
+  // Una solicitud sin respuesta caduca cuando pasa su fecha de recogida.
+  function pendingExpired(loan, today) {
+    return loan.status === 'pendiente' && loan.pickupDate < today;
+  }
+
   // Un ejemplar apartado se libera si no se recoge dentro del plazo de espera,
   // contado desde la fecha de recogida o desde la aprobación, lo que ocurra después.
   function holdExpired(loan, settings, today) {
@@ -472,6 +491,9 @@
     const today = H.todayISO();
     const settings = database.settings;
     return database.loans.some(function (loan) {
+      // sweep omite estos registros; contarlos provocaría escrituras sin cambios.
+      if (!findUser(database, loan.userId) || !findBook(database, loan.bookId)) return false;
+      if (pendingExpired(loan, today)) return true;
       if (loan.status === 'aprobado' && loan.pickupDate <= today) return true;
       if (loan.status === 'entregado' && loan.dueDate < today) return true;
       if (holdExpired(loan, settings, today) || dueSoonDue(loan, settings, today)) return true;
@@ -492,6 +514,30 @@
         const user = findUser(draft, loan.userId);
         const book = findBook(draft, loan.bookId);
         if (!user || !book) return;
+
+        if (pendingExpired(loan, today)) {
+          const reason = 'La solicitud no se autorizó antes de la fecha de recogida (' + H.formatDate(loan.pickupDate) + ').';
+          loan.status = 'cancelado';
+          loan.cancelledAt = nowISO();
+          loan.cancelledBy = SYSTEM.id;
+          loan.cancelReason = reason;
+          notify(draft, user.id, {
+            kind: 'cancelacion',
+            title: 'Solicitud vencida',
+            message: 'Tu solicitud de «' + book.title + '» se canceló. ' + reason + ' Puedes solicitarlo de nuevo desde el catálogo.',
+            loanId: loan.id
+          });
+          notifyAdmins(draft, {
+            kind: 'cancelacion',
+            title: 'Solicitud vencida sin respuesta',
+            message: 'La solicitud de ' + user.name + ' para «' + book.title + '» (' + loan.code + ') caducó sin autorizarse.',
+            loanId: loan.id
+          });
+          addAudit(draft, SYSTEM, 'solicitud vencida sin respuesta', 'loan', loan.id,
+            '«' + book.title + '» para ' + user.name + '. ' + reason);
+          changes++;
+          return;
+        }
 
         if (loan.status === 'aprobado' && loan.pickupDate <= today) {
           loan.status = 'listo';

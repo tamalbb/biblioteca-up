@@ -506,7 +506,7 @@
             const book = findBook(db, loan.bookId);
             return html`<div key=${loan.id} className="small">${book ? book.title : 'Libro'}, folio ${loan.code} (${B.services.STATUS[loan.status].toLowerCase()})</div>`;
           })}
-          Si el usuario entregó el libro, registra primero la devolución en Solicitudes y préstamos: la cuenta se reactiva sola. El pago de la multa salda los ejemplares reportados como no devueltos; los préstamos vencidos siguen pendientes hasta que se devuelvan.
+          Si el usuario entregó el libro, registra primero la devolución en Solicitudes y préstamos: la cuenta se reactiva sola. El pago de la multa salda los ejemplares reportados como no devueltos y los descuenta del inventario; si alguno aparece después, al registrar su devolución vuelve al catálogo. Los préstamos vencidos siguen pendientes hasta que se devuelvan.
         </div>
       </div>` : null}
 

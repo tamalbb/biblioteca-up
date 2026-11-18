@@ -198,4 +198,11 @@ Se realizaron cambios en los siguientes archivos y apartados:
 
 No se modificaron los archivos de `assets/js/vendor/` ni `pruebas/ejecutar.js`.
 
+## 11. Correcciones posteriores (17 de noviembre de 2026)
+
+- **Acceso sin poder guardar:** con el almacenamiento lleno o bloqueado ya se puede iniciar sesión, consultar y exportar un respaldo. Los demás cambios se rechazan y se muestra un aviso.
+- **Solicitudes sin respuesta:** se cancelan al pasar su fecha de recogida y liberan el cupo del usuario.
+- **Ejemplares no devueltos con multa pagada:** se descuentan del inventario, ya no impiden archivar el libro y vuelven al catálogo si se recuperan.
+- **Pruebas:** la suite aumentó de 48 a 56 pruebas.
+
 **El objetivo fue dejar un sistema de biblioteca mejor organizado, con menos errores y con una presentación más profesional, sin perder las funciones que ya tenía el proyecto original.**

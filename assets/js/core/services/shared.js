@@ -109,11 +109,16 @@
     });
   }
 
+  // Un extravío saldado ya se descontó de copiesTotal: no debe contarse otra vez.
+  function holdsCopy(loan) {
+    return OUT_STATUSES.indexOf(loan.status) >= 0 && !loan.copyWrittenOff;
+  }
+
   function availableCopies(database, bookId) {
     const book = findBook(database, bookId);
     if (!book) return 0;
     const out = database.loans.filter(function (l) {
-      return l.bookId === bookId && OUT_STATUSES.indexOf(l.status) >= 0;
+      return l.bookId === bookId && holdsCopy(l);
     }).length;
     const reserved = database.loans.filter(function (l) {
       return l.bookId === bookId && RESERVED_STATUSES.indexOf(l.status) >= 0;
@@ -123,7 +128,7 @@
 
   function committedCopies(database, bookId) {
     return database.loans.filter(function (l) {
-      return l.bookId === bookId && OUT_STATUSES.concat(RESERVED_STATUSES).indexOf(l.status) >= 0;
+      return l.bookId === bookId && (holdsCopy(l) || RESERVED_STATUSES.indexOf(l.status) >= 0);
     }).length;
   }
 
@@ -319,6 +324,13 @@
           loan.settledAt = resolvedAt;
           loan.settledBy = opts.actorName || 'Sistema';
           loan.settledResolution = 'multa_pagada';
+          loan.copyWrittenOff = true;
+          const book = findBook(database, loan.bookId);
+          if (book) {
+            book.copiesTotal = Math.max(0, (Number(book.copiesTotal) || 0) - 1);
+            addAudit(database, opts.actor || SYSTEM, 'ejemplar dado de baja', 'book', book.id,
+              '«' + book.title + '»: ejemplar no devuelto y multa cubierta (' + loan.code + ').');
+          }
         }
       });
     }
@@ -373,6 +385,7 @@
     addAudit: addAudit,
     availableCopies: availableCopies,
     committedCopies: committedCopies,
+    holdsCopy: holdsCopy,
     bookState: bookState,
     activeWarnings: activeWarnings,
     completedOnTime: completedOnTime,
