@@ -157,6 +157,7 @@ suite('el flujo completo de préstamo persiste aunque se reinicie el servidor', 
   const bookId = await t.book(adm.token, 1);
   const user = await t.visitor();
   const request = await t.loan(user.token, bookId);
+  assert.equal(request.code, 'SOL-0001');
   assert.equal((await t.command(adm.token, 'approveLoan', request.id)).status, 200);
   assert.equal((await t.command(adm.token, 'deliverLoan', request.id, { identityConfirmed: true })).status, 200);
   const back = await t.command(adm.token, 'returnLoan', request.id, { condition: 'Buen estado' });
@@ -328,6 +329,29 @@ suite('limita los intentos de acceso por dirección', async function (t) {
   for (let i = 0; i < 4; i++) statuses.push((await t.call('POST', '/api/auth/login', { body: { email: 'a@b.mx', password: 'x' } })).status);
   assert.deepEqual(statuses, [401, 401, 401, 429]);
 }, { authRateLimit: 3 });
+
+suite('publica la interfaz sin exponer el resto del proyecto', async function (t) {
+  const page = await t.call('GET', '/');
+  assert.equal(page.status, 200);
+  assert.match(page.raw.headers['content-type'], /text\/html/);
+  assert.equal((await t.call('GET', '/assets/js/core/remote.js')).status, 200);
+  for (const url of ['/package.json', '/.env', '/server/app.js', '/assets/../package.json', '/assets/%2e%2e/package.json', '/.git/config']) {
+    assert.equal((await t.call('GET', url)).status, 404, url);
+  }
+});
+
+suite('informa la revisión de datos y la sesión actual', async function (t) {
+  const user = await t.visitor();
+  assert.equal((await t.call('GET', '/api/revision')).status, 401);
+  const view = await t.state(user.token);
+  assert.equal(view.currentUserId, user.id);
+  const first = await t.call('GET', '/api/revision', { token: user.token });
+  assert.equal(first.body.revision, view.revision);
+  await t.command(user.token, 'updateProfile', { address: 'Calle 1' });
+  const second = await t.call('GET', '/api/revision', { token: user.token });
+  assert.notEqual(second.body.revision, first.body.revision);
+  assert.equal((await t.call('GET', '/api/public')).body.setupTokenRequired, true);
+});
 
 suite('los errores internos no revelan detalles', async function (t) {
   await t.database.exec('DROP TABLE sessions CASCADE');

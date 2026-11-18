@@ -36,8 +36,7 @@
     });
     const [error, setError] = useState('');
     const [saved, setSaved] = useState(false);
-    const [pendingImport, setPendingImport] = useState(null);
-    const importRef = useRef(null);
+    const [saving, setSaving] = useState(false);
 
     function update(key, value) {
       setForm(function (current) {
@@ -77,56 +76,25 @@
       });
     }
 
-    function submit(event) {
+    async function submit(event) {
       event.preventDefault();
+      if (saving) return;
       setError('');
+      setSaving(true);
       try {
-        B.services.updateSettings(app.user.id, form);
+        await B.services.updateSettings(app.user.id, form);
         setSaved(true);
         app.notify('Configuración actualizada.', 'success');
       } catch (err) {
         setError(err.message);
+      } finally {
+        setSaving(false);
       }
-    }
-
-    async function onImport(event) {
-      const file = event.target.files && event.target.files[0];
-      event.target.value = '';
-      if (!file) return;
-      try {
-        const text = await H.readTextFile(file);
-        const parsed = JSON.parse(text);
-        if (!parsed || !Array.isArray(parsed.users) || !Array.isArray(parsed.books) || !Array.isArray(parsed.loans)) {
-          throw H.AppError('El archivo no tiene el formato de respaldo de la biblioteca.', 'IMPORT_INVALID');
-        }
-        setPendingImport(parsed);
-      } catch (err) {
-        app.notify(err && err.name === 'AppError' ? err.message : 'El archivo no es un respaldo válido (JSON).', 'error');
-      }
-    }
-
-    function downloadBackup() {
-      function write() {
-        H.download('biblioteca-up-respaldo-' + H.todayISO() + '.json',
-          JSON.stringify(B.store.getDb(), null, 2));
-      }
-      if (B.images && B.images.hydrate) B.images.hydrate().then(write, write);
-      else write();
-    }
-
-    // Los errores se muestran dentro de la ventana de confirmación.
-    function doImport() {
-      B.store.replaceDb(pendingImport);
-      B.ui.clearViewMemory();
-      app.navigate('admin');
-      if (B.images && B.images.hydrate) B.images.hydrate();
     }
 
     return html`<div>
       <${PageHead} title="Configuración"
-        description="Define plazos, tolerancia, advertencias y la forma en que crece el límite de préstamo."
-        actions=${html`<button type="button" className="btn btn--secondary" onClick=${downloadBackup}>
-          <${Icon} name="download" size=${16} /> Descargar respaldo</button>`} />
+        description="Define plazos, tolerancia, advertencias y la forma en que crece el límite de préstamo." />
 
       <form onSubmit=${submit} noValidate className="stack">
         ${error ? html`<div className="callout callout--danger">
@@ -232,38 +200,23 @@
         </div>
 
         <div className="row" style=${{ justifyContent: 'flex-end' }}>
-          <button type="submit" className="btn btn--primary btn--lg">Guardar configuración</button>
+          <button type="submit" className="btn btn--primary btn--lg" disabled=${saving}>
+            ${saving ? 'Guardando…' : 'Guardar configuración'}
+          </button>
         </div>
       </form>
 
       <${StaffPanel} />
 
       <div className="panel mt-24">
-        <div className="panel-head"><h2>Respaldo de datos</h2></div>
+        <div className="panel-head"><h2>Datos del sistema</h2></div>
         <div className="panel-body">
-          <p className="small muted mb-16">
-            Los datos se guardan en el navegador de este equipo. Descarga un respaldo antes de cambiar de dispositivo o de limpiar el almacenamiento.
-            El archivo incluye los datos personales de las cuentas: guárdalo en un lugar seguro.
-            Para trabajar desde varias computadoras se necesita conectar la aplicación a un servidor con base de datos.
+          <p className="small muted">
+            La información se guarda en el servidor y está disponible desde cualquier equipo. Los respaldos se administran en la base de datos del servicio.
           </p>
-          <div className="row wrap">
-            <button type="button" className="btn btn--secondary" onClick=${downloadBackup}>
-              <${Icon} name="download" size=${16} /> Descargar respaldo</button>
-            <button type="button" className="btn btn--secondary" onClick=${function () { if (importRef.current) importRef.current.click(); }}>
-              <${Icon} name="upload" size=${16} /> Restaurar respaldo
-            </button>
-            <input ref=${importRef} type="file" accept="application/json,.json" className="hide" onChange=${onImport} />
-          </div>
           <p className="tiny muted mt-12">Versión ${B.config.version} · ${db.users.length} usuarios · ${db.books.length} libros · ${db.loans.length} préstamos.</p>
         </div>
       </div>
-
-      ${pendingImport ? html`<${ConfirmAction}
-        title="Restaurar respaldo" subtitle="Esta acción reemplaza todos los datos actuales"
-        onClose=${function () { setPendingImport(null); }} tone="danger" confirmLabel="Restaurar respaldo"
-        notice="Respaldo restaurado."
-        message=${'El archivo contiene ' + pendingImport.users.length + ' usuarios, ' + pendingImport.books.length + ' libros y ' + pendingImport.loans.length + ' préstamos. Reemplazará toda la información actual y no se puede deshacer. Descarga antes un respaldo de los datos actuales si quieres conservarlos.'}
-        onConfirm=${doImport} />` : null}
     </div>`;
   }
 
@@ -301,7 +254,7 @@
       </div>
       ${open ? html`<${ActionForm} title="Agregar personal administrativo"
         onClose=${function () { setOpen(false); }} submitLabel="Crear cuenta" notice="Cuenta administradora creada."
-        onSubmit=${function () { B.services.createAdmin(app.user.id, form); }}>
+        onSubmit=${function () { return B.services.createAdmin(app.user.id, form); }}>
         <div className="callout callout--warn mb-16">
           <${Icon} name="shield" size=${18} />
           <div>Esta cuenta podrá aprobar préstamos, sancionar usuarios y cambiar la configuración. Créala solo para personal de la biblioteca.</div>

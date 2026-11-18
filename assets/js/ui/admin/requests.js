@@ -159,19 +159,19 @@
           <${Icon} name="info" size=${18} />
           <div>Al aprobar, el ejemplar queda apartado. Verifica que el usuario esté activo antes de continuar.</div>
         </div>`}
-        onConfirm=${function () { B.services.approveLoan(app.user.id, modal.loan.id); }} />` : null}
+        onConfirm=${function () { return B.services.approveLoan(app.user.id, modal.loan.id); }} />` : null}
 
       ${modal && modal.type === 'reject' ? html`<${ReasonAction}
         title="Rechazar solicitud" subtitle=${modal.loan.code}
         onClose=${closeAll} notice="Solicitud rechazada."
         label="Motivo del rechazo" submitLabel="Rechazar solicitud"
-        onSubmit=${function (reason) { B.services.rejectLoan(app.user.id, modal.loan.id, reason); }} />` : null}
+        onSubmit=${function (reason) { return B.services.rejectLoan(app.user.id, modal.loan.id, reason); }} />` : null}
 
       ${modal && modal.type === 'cancel' ? html`<${ReasonAction}
         title="Cancelar solicitud" subtitle=${modal.loan.code}
         onClose=${closeAll} notice="Solicitud cancelada y ejemplar liberado."
         label="Motivo de la cancelación" submitLabel="Cancelar solicitud"
-        onSubmit=${function (reason) { B.services.cancelLoan(app.user.id, modal.loan.id, reason); }} />` : null}
+        onSubmit=${function (reason) { return B.services.cancelLoan(app.user.id, modal.loan.id, reason); }} />` : null}
 
       ${modal && modal.type === 'deliver' ? html`<${DeliverModal} loan=${modal.loan} onClose=${closeAll} />` : null}
       ${modal && modal.type === 'return' ? html`<${ReturnModal} loan=${modal.loan} onClose=${closeAll} />` : null}
@@ -199,7 +199,7 @@
       onClose=${props.onClose} notice="Entrega registrada y disponibilidad actualizada."
       submitLabel="Confirmar entrega" size="wide"
       onSubmit=${function () {
-        B.services.deliverLoan(app.user.id, loan.id, {
+        return B.services.deliverLoan(app.user.id, loan.id, {
           identityConfirmed: confirmed, dueDate: due, notes: notes
         });
       }}>
@@ -262,7 +262,7 @@
       onClose=${props.onClose} notice="Devolución registrada. El ejemplar vuelve al catálogo."
       submitLabel="Confirmar devolución" size="wide"
       onSubmit=${function () {
-        B.services.returnLoan(app.user.id, loan.id, { condition: condition, notes: notes });
+        return B.services.returnLoan(app.user.id, loan.id, { condition: condition, notes: notes });
       }}>
       <div className="detail-grid mb-16">
         <div><div className="detail-label">Usuario</div><div className="detail-value">${user ? user.name : '—'}</div></div>
@@ -312,7 +312,7 @@
       onClose=${props.onClose} tone="danger"
       notice="Préstamo marcado como no devuelto."
       submitLabel="Marcar como no devuelto"
-      onSubmit=${function () { B.services.markLoanLost(app.user.id, props.loan.id, notes); }}>
+      onSubmit=${function () { return B.services.markLoanLost(app.user.id, props.loan.id, notes); }}>
       <div className="callout callout--danger mb-16">
         <${Icon} name="alert" size=${20} />
         <div>

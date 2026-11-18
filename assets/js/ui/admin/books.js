@@ -80,8 +80,9 @@
           isbn: form.isbn, publisher: form.publisher, year: optionalNumber(form.year),
           pages: optionalNumber(form.pages), shelf: form.shelf, cover: form.cover
         };
-        if (existing) B.services.updateBook(app.user.id, existing.id, payload);
-        else B.services.createBook(app.user.id, payload);
+        return existing
+          ? B.services.updateBook(app.user.id, existing.id, payload)
+          : B.services.createBook(app.user.id, payload);
       }}>
       <div className="book-detail" style=${{ gridTemplateColumns: '150px 1fr', alignItems: 'start' }}>
         <div>
@@ -264,7 +265,7 @@
         message=${confirm.active === false
           ? 'El libro volverá a mostrarse en el catálogo y podrá solicitarse nuevamente.'
           : 'El libro dejará de mostrarse en el catálogo. No se elimina ningún dato y puedes restaurarlo después. Solo es posible si no tiene préstamos o solicitudes activas.'}
-        onConfirm=${function () { B.services.setBookActive(app.user.id, confirm.id, confirm.active === false); }} />` : null}
+        onConfirm=${function () { return B.services.setBookActive(app.user.id, confirm.id, confirm.active === false); }} />` : null}
     </div>`;
   }
 

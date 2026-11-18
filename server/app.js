@@ -1,6 +1,8 @@
 'use strict';
 
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 const Fastify = require('fastify');
 
 const { migrate } = require('./db/database');
@@ -13,6 +15,7 @@ const { createSessions, newToken, hashToken } = require('./auth/sessions');
 
 const COOKIE = 'biblio_sid';
 const MAX_PASSWORD = 128;
+const PUBLIC_ROOT = path.join(__dirname, '..');
 
 const STATUS_BY_CODE = {
   AUTH_REQUIRED: 401, LOGIN_FAILED: 401, FORBIDDEN: 403, SESSION_MISMATCH: 403, SETUP_FORBIDDEN: 403,
@@ -60,14 +63,34 @@ async function buildApp(ctx, options) {
   });
 
   await app.register(require('@fastify/cookie'));
-  await app.register(require('@fastify/rate-limit'), { global: true, max: config.globalRateLimit, timeWindow: '1 minute' });
+  await app.register(require('@fastify/rate-limit'), {
+    global: true,
+    max: config.globalRateLimit,
+    timeWindow: '1 minute',
+    allowList: function (req) { return !req.url.startsWith('/api/'); },
+    keyGenerator: function (req) {
+      return req.cookies[COOKIE] ? 'sesion:' + hashToken(req.cookies[COOKIE]) : 'ip:' + req.ip;
+    }
+  });
+  // Solo se publican los recursos de la interfaz, nunca el resto del proyecto.
+  await app.register(require('@fastify/static'), {
+    root: path.join(PUBLIC_ROOT, 'assets'),
+    prefix: '/assets/',
+    decorateReply: false
+  });
 
-  const strictLimit = { rateLimit: { max: config.authRateLimit, timeWindow: '1 minute' } };
+  const strictLimit = {
+    rateLimit: { max: config.authRateLimit, timeWindow: '1 minute', keyGenerator: function (req) { return 'ip:' + req.ip; } }
+  };
+  const indexHtml = fs.readFileSync(path.join(PUBLIC_ROOT, 'index.html'));
 
   app.addHook('onRequest', async function (req) {
     if (req.method === 'GET' || req.method === 'HEAD') return;
     const origin = req.headers.origin;
-    if (origin && origin !== config.appOrigin) throw H.AppError('Origen no permitido.', 'ORIGIN_FORBIDDEN');
+    if (!origin || origin === config.appOrigin) return;
+    // En desarrollo se admite abrir el sistema como localhost o 127.0.0.1.
+    if (!config.production && origin === req.protocol + '://' + req.headers.host) return;
+    throw H.AppError('Origen no permitido.', 'ORIGIN_FORBIDDEN');
   });
 
   app.addHook('onSend', async function (_req, reply) {
@@ -120,6 +143,12 @@ async function buildApp(ctx, options) {
     return { user: publicUser(read.result) };
   }
 
+  function sendIndex(_req, reply) {
+    return reply.type('text/html; charset=utf-8').send(indexHtml);
+  }
+  app.get('/', sendIndex);
+  app.get('/index.html', sendIndex);
+
   app.get('/health', async function () {
     await database.query('SELECT 1');
     return { status: 'ok' };
@@ -130,6 +159,7 @@ async function buildApp(ctx, options) {
       const settings = api.S._shared.db().settings;
       return {
         needsSetup: api.S.needsSetup(),
+        setupTokenRequired: !!config.setupToken,
         libraryName: settings.libraryName,
         institutionName: settings.institutionName
       };
@@ -260,6 +290,12 @@ async function buildApp(ctx, options) {
       return { db: db, user: user };
     });
     return stateFor(read.result.db, read.result.user, read.revision);
+  });
+
+  // Consulta ligera para saber si hay cambios y si la sesión sigue vigente.
+  app.get('/api/revision', async function (req) {
+    await requireSession(req);
+    return { revision: (await engine.read(null, function () { return null; })).revision };
   });
 
   app.post('/api/commands/:name', async function (req) {

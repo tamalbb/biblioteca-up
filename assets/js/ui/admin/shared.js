@@ -70,12 +70,13 @@
     const [error, setError] = useState('');
     const [busy, setBusy] = useState(false);
 
-    function submit(event) {
+    async function submit(event) {
       event.preventDefault();
+      if (busy) return;
       setError('');
       setBusy(true);
       try {
-        props.onSubmit();
+        await props.onSubmit();
         if (props.notice) app.notify(props.notice, 'success');
         props.onClose();
       } catch (err) {
@@ -119,7 +120,7 @@
     return html`<${ActionForm} title=${props.title} subtitle=${props.subtitle}
       onClose=${props.onClose} submitLabel=${props.submitLabel || 'Enviar'}
       tone=${props.tone || 'danger'} notice=${props.notice}
-      onSubmit=${function () { props.onSubmit(reason); }}>
+      onSubmit=${function () { return props.onSubmit(reason); }}>
       ${props.note || null}
       <${Field} label=${props.label || 'Motivo'} htmlFor="action-reason" required
         hint=${props.hint || 'El usuario verá este texto en su cuenta.'}>

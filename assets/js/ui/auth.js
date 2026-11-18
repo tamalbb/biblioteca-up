@@ -17,9 +17,30 @@
     const [error, setError] = useState('');
     const [loading, setLoading] = useState(false);
     const [help, setHelp] = useState(false);
+    const [sending, setSending] = useState(false);
+    const [sent, setSent] = useState(false);
 
-    function submit(event) {
+    async function sendReset() {
+      setError('');
+      setSent(false);
+      if (!H.isValidEmail(email)) {
+        setError('Escribe tu correo electrónico para enviarte el enlace.');
+        return;
+      }
+      setSending(true);
+      try {
+        await B.store.requestPasswordReset(email);
+        setSent(true);
+      } catch (err) {
+        setError(err.message);
+      } finally {
+        setSending(false);
+      }
+    }
+
+    async function submit(event) {
       if (event) event.preventDefault();
+      if (loading) return;
       setError('');
       if (!H.isValidEmail(email)) {
         setError('Escribe un correo electrónico válido.');
@@ -31,8 +52,7 @@
       }
       setLoading(true);
       try {
-        const userId = B.services.login(email, password);
-        B.store.setSession(userId);
+        const userId = await B.services.login(email, password);
         const user = B.store.getDb().users.find(function (u) { return u.id === userId; });
         app.notify('Sesión iniciada como ' + user.name + '.', 'success');
         app.navigate(user.role === 'admin' ? 'admin' : 'inicio');
@@ -42,8 +62,6 @@
         setLoading(false);
       }
     }
-
-    const demos = (B.config && B.config.demoMode && B.config.demoAccounts) || [];
 
     return html`<div>
       <h1>Inicia sesión</h1>
@@ -76,22 +94,18 @@
           onClick=${function () { setHelp(!help); }}>¿Olvidaste tu contraseña?</button>
         ${help ? html`<div className="callout callout--info">
           <${Icon} name="key" size=${18} />
-          <div>Acude al mostrador de la biblioteca con tu credencial o identificación oficial. El personal te asignará una contraseña temporal que podrás cambiar desde tu perfil.</div>
+          <div>
+            ${sent
+              ? 'Si el correo está registrado, recibirás un enlace en unos minutos. Revisa también la carpeta de correo no deseado.'
+              : 'Escribe tu correo arriba y te enviaremos un enlace para crear una contraseña nueva. Si no tienes acceso a ese correo, acude al mostrador de la biblioteca.'}
+            ${sent ? null : html`<div className="mt-8">
+              <button type="button" className="btn btn--secondary btn--sm" disabled=${sending} onClick=${sendReset}>
+                ${sending ? 'Enviando…' : 'Enviar enlace'}
+              </button>
+            </div>`}
+          </div>
         </div>` : null}
       </form>
-
-      ${demos.length ? html`<div className="demo-box">
-        <strong>Cuentas de prueba</strong>
-        <p className="mt-8">Modo demostración. Elige una cuenta para completar el formulario.</p>
-        <div className="demo-list">
-          ${demos.map(function (account) {
-            return html`<button key=${account.email} type="button" className="demo-btn"
-              onClick=${function () { setEmail(account.email); setPassword(account.password); }}>
-              ${account.label}
-            </button>`;
-          })}
-        </div>
-      </div>` : null}
 
       <p className="auth-switch">
         ¿Aún no tienes cuenta?${' '}
@@ -157,8 +171,9 @@
       return next;
     }
 
-    function submit(event) {
+    async function submit(event) {
       if (event) event.preventDefault();
+      if (loading) return;
       setGeneralError('');
       const next = validate();
       setErrors(next);
@@ -173,7 +188,7 @@
 
       setLoading(true);
       try {
-        const userId = B.services.registerUser({
+        const userId = await B.services.registerUser({
           type: form.type,
           name: form.name,
           email: form.email,
@@ -187,7 +202,6 @@
           address: form.address
         });
         const user = B.store.getDb().users.find(function (u) { return u.id === userId; });
-        B.store.setSession(userId);
         if (user.status === 'pendiente') {
           app.notify('Cuenta creada. Tu matrícula quedó pendiente de validación.', 'success');
         } else {
@@ -349,19 +363,70 @@
     </div>`;
   }
 
-  // Primera ejecución en producción: no hay cuentas y se crea la administradora.
-  function SetupPanel() {
+  // Se abre desde el enlace enviado por correo.
+  function ResetPanel(props) {
     const app = useApp();
-    const [form, setForm] = useState({ name: '', email: '', password: '', confirm: '' });
+    const [password, setPassword] = useState('');
+    const [confirm, setConfirm] = useState('');
     const [error, setError] = useState('');
     const [loading, setLoading] = useState(false);
+
+    async function submit(event) {
+      event.preventDefault();
+      if (loading) return;
+      setError('');
+      const problem = H.passwordProblem(password);
+      if (problem) { setError(problem); return; }
+      if (password !== confirm) { setError('Las contraseñas no coinciden.'); return; }
+      setLoading(true);
+      try {
+        await B.store.completePasswordReset(props.token, password);
+        app.notify('Contraseña actualizada. Ya puedes iniciar sesión.', 'success');
+        B.store.clearResetToken();
+      } catch (err) {
+        setError(err.message);
+        setLoading(false);
+      }
+    }
+
+    return html`<div>
+      <h1>Crea una contraseña nueva</h1>
+      <p className="auth-sub">Al guardarla se cerrarán las sesiones abiertas de tu cuenta.</p>
+      ${error ? html`<div className="callout callout--danger mb-16" role="alert">
+        <${Icon} name="alert" size=${18} /><div>${error}</div>
+      </div>` : null}
+      <form className="auth-form" onSubmit=${submit} noValidate>
+        <${Field} label="Contraseña nueva" htmlFor="reset-password" required hint="Mínimo 8 caracteres, con letras y números.">
+          <${PasswordInput} id="reset-password" autoComplete="new-password" value=${password} onChange=${setPassword} />
+        <//>
+        <${Field} label="Confirmar contraseña" htmlFor="reset-confirm" required>
+          <${PasswordInput} id="reset-confirm" autoComplete="new-password" value=${confirm} onChange=${setConfirm} />
+        <//>
+        <button type="submit" className="btn btn--primary btn--lg btn--block" disabled=${loading}>
+          ${loading ? 'Guardando…' : 'Guardar contraseña'}
+        </button>
+        <button type="button" className="btn--link auth-help-link" onClick=${function () { B.store.clearResetToken(); }}>
+          Volver a iniciar sesión
+        </button>
+      </form>
+    </div>`;
+  }
+
+  // Primera ejecución: no hay cuentas y se crea la administradora.
+  function SetupPanel() {
+    const app = useApp();
+    const [form, setForm] = useState({ name: '', email: '', password: '', confirm: '', setupToken: '' });
+    const [error, setError] = useState('');
+    const [loading, setLoading] = useState(false);
+    const tokenRequired = B.store.publicInfo().setupTokenRequired;
 
     function update(key, value) {
       setForm(function (current) { return Object.assign({}, current, { [key]: value }); });
     }
 
-    function submit(event) {
+    async function submit(event) {
       event.preventDefault();
+      if (loading) return;
       setError('');
       if (form.password !== form.confirm) {
         setError('Las contraseñas no coinciden.');
@@ -369,8 +434,9 @@
       }
       setLoading(true);
       try {
-        const userId = B.services.createFirstAdmin(form);
-        B.store.setSession(userId);
+        await B.services.createFirstAdmin({
+          name: form.name, email: form.email, password: form.password, setupToken: form.setupToken
+        });
         app.notify('Cuenta administradora creada.', 'success');
         app.navigate('admin');
       } catch (err) {
@@ -387,6 +453,11 @@
         <${Icon} name="alert" size=${18} /><div>${error}</div>
       </div>` : null}
       <form className="auth-form" onSubmit=${submit} noValidate>
+        ${tokenRequired ? html`<${Field} label="Código de instalación" htmlFor="setup-token" required
+          hint="Lo define quien administra el servidor.">
+          <${PasswordInput} id="setup-token" autoComplete="off" value=${form.setupToken}
+            onChange=${function (value) { update('setupToken', value); }} />
+        <//>` : null}
         <${Field} label="Nombre completo" htmlFor="setup-name" required>
           <input id="setup-name" className="input" autoComplete="name" maxLength="90" value=${form.name}
             onChange=${function (e) { update('name', e.target.value); }} />
@@ -414,6 +485,7 @@
     const state = B.ui.useDb();
     const [mode, setMode] = useState('login');
     const setup = !!state.db && B.services.needsSetup();
+    const resetToken = B.store.resetToken();
     const settings = (state.db && state.db.settings) || {};
 
     return html`<div className="auth">
@@ -448,7 +520,9 @@
 
       <section className="auth-panel">
         <div className="auth-card">
-          ${setup
+          ${resetToken
+            ? html`<${ResetPanel} token=${resetToken} />`
+            : setup
             ? html`<${SetupPanel} />`
             : mode === 'login'
               ? html`<${LoginPanel} onRegister=${function () { setMode('register'); }} />`

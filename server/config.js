@@ -32,7 +32,7 @@ function loadConfig(env) {
     timezone: timezone,
     databaseUrl: source.DATABASE_URL || '',
     databaseSsl: source.DATABASE_SSL || '',
-    localDataDir: path.join(ROOT, '.data', 'postgres'),
+    localDataDir: source.LOCAL_DATA_DIR || path.join(ROOT, '.data', 'postgres'),
     setupToken: source.SETUP_TOKEN || '',
     smtpUrl: source.SMTP_URL || '',
     mailFrom: source.MAIL_FROM || 'Biblioteca <no-responder@localhost>',
@@ -43,8 +43,9 @@ function loadConfig(env) {
     sessionMaxDays: 30,
     passwordResetMinutes: 60,
     scryptCost: 32768,
+    // Por sesión. El acceso se limita por dirección, compartida en una red escolar.
     globalRateLimit: 300,
-    authRateLimit: 10,
+    authRateLimit: 60,
     sweepEveryMinutes: 60,
     mailEveryMinutes: 1
   };

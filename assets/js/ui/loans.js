@@ -100,8 +100,9 @@
     const [saving, setSaving] = useState(false);
     if (!props.loan) return null;
 
-    function submit(event) {
+    async function submit(event) {
       event.preventDefault();
+      if (saving) return;
       setError('');
       if (reason.trim().length < 5) {
         setError('Escribe el motivo de la cancelación.');
@@ -109,7 +110,7 @@
       }
       setSaving(true);
       try {
-        B.services.cancelLoan(app.user.id, props.loan.id, reason);
+        await B.services.cancelLoan(app.user.id, props.loan.id, reason);
         app.notify('Solicitud cancelada.', 'success');
         props.onClose();
       } catch (err) {
@@ -307,7 +308,12 @@
       <${PageHead} title="Notificaciones"
         description="Aquí se reúnen las respuestas a tus solicitudes, recordatorios y avisos de tu cuenta."
         actions=${unread ? html`<button type="button" className="btn btn--secondary"
-          onClick=${function () { B.services.markAllNotificationsRead(user.id); app.notify('Avisos marcados como leídos.', 'success'); }}>
+          onClick=${function () {
+            B.services.markAllNotificationsRead(user.id).then(
+              function () { app.notify('Avisos marcados como leídos.', 'success'); },
+              function (err) { app.notify(err.message, 'error'); }
+            );
+          }}>
           Marcar todos como leídos
         </button>` : null} />
 
@@ -367,9 +373,23 @@
       setBusy(true);
       try {
         const dataUrl = await H.processSquareImage(file, { size: size, quality: 0.86, maxMB: maxMB });
-        B.services.setProfilePhoto(user.id, dataUrl, { width: size, height: size });
+        await B.services.setProfilePhoto(user.id, dataUrl, { width: size, height: size });
         setInfo('Fotografía actualizada.');
         app.notify('Fotografía actualizada.', 'success');
+      } catch (err) {
+        setError(err.message);
+      } finally {
+        setBusy(false);
+      }
+    }
+
+    async function removePhoto() {
+      setError('');
+      setInfo('');
+      setBusy(true);
+      try {
+        await B.services.removeProfilePhoto(user.id);
+        app.notify('Fotografía eliminada.', 'success');
       } catch (err) {
         setError(err.message);
       } finally {
@@ -386,7 +406,7 @@
           <${Icon} name="camera" size=${15} /> ${busy ? 'Procesando…' : user.photo ? 'Cambiar fotografía' : 'Subir fotografía'}
         </button>
         ${user.photo ? html`<button type="button" className="btn btn--ghost btn--sm" disabled=${busy}
-          onClick=${function () { B.services.removeProfilePhoto(user.id); setInfo(''); app.notify('Fotografía eliminada.', 'success'); }}>
+          onClick=${removePhoto}>
           Quitar fotografía
         </button>` : null}
         <input ref=${fileRef} type="file" accept="image/jpeg,image/png,image/webp" className="hide"
@@ -421,8 +441,9 @@
       setForm(function (current) { return Object.assign({}, current, { [key]: value }); });
     }
 
-    function submit(event) {
+    async function submit(event) {
       event.preventDefault();
+      if (saving) return;
       setError('');
       if (form.next !== form.confirm) {
         setError('La contraseña nueva y su confirmación no coinciden.');
@@ -430,7 +451,7 @@
       }
       setSaving(true);
       try {
-        B.services.changePassword(user.id, form.current, form.next);
+        await B.services.changePassword(user.id, form.current, form.next);
         setForm({ current: '', next: '', confirm: '' });
         app.notify('Contraseña actualizada.', 'success');
       } catch (err) {
@@ -503,12 +524,13 @@
       setSaved(false);
     }
 
-    function submit(event) {
+    async function submit(event) {
       event.preventDefault();
+      if (saving) return;
       setError('');
       setSaving(true);
       try {
-        B.services.updateProfile(user.id, form);
+        await B.services.updateProfile(user.id, form);
         setSaved(true);
         app.notify('Datos actualizados.', 'success');
       } catch (err) {

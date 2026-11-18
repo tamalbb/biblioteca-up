@@ -15,6 +15,7 @@ function stateFor(db, user, revision) {
   const base = {
     version: db.version,
     revision: revision,
+    currentUserId: user.id,
     meta: { updatedAt: db.meta.updatedAt },
     settings: db.settings,
     books: db.books,

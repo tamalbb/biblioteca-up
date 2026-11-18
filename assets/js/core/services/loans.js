@@ -125,8 +125,8 @@
       H.assert(book && book.active, 'El libro ya no está disponible.', 'BOOK_UNAVAILABLE');
       H.assert(availableCopies(draft, bookId) > 0, 'Otro usuario acaba de reservar el último ejemplar.', 'BOOK_UNAVAILABLE');
 
+      const code = H.codeNumber('SOL', draft.counters.loan || 0);
       draft.counters.loan = (draft.counters.loan || 0) + 1;
-      const code = H.codeNumber('SOL', draft.counters.loan);
       const loan = {
         id: loanId,
         code: code,

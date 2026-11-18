@@ -321,13 +321,13 @@
           <div>Tipo de cuenta: ${B.data.USER_TYPES[actionUser.type].label}. ${actionUser.institution ? 'Institución: ' + actionUser.institution + '.' : ''}</div>
         </div>`}
         confirmLabel="Aprobar cuenta"
-        onConfirm=${function () { B.services.approveMatricula(app.user.id, actionUser.id); }} />` : null}
+        onConfirm=${function () { return B.services.approveMatricula(app.user.id, actionUser.id); }} />` : null}
 
       ${action && action.kind === 'reject' && actionUser ? html`<${ReasonAction}
         title="Rechazar matrícula" subtitle=${actionUser.name}
         onClose=${function () { setAction(null); }} notice="Registro rechazado."
         label="Motivo del rechazo" submitLabel="Rechazar registro"
-        onSubmit=${function (reason) { B.services.rejectMatricula(app.user.id, actionUser.id, reason); }} />` : null}
+        onSubmit=${function (reason) { return B.services.rejectMatricula(app.user.id, actionUser.id, reason); }} />` : null}
 
       ${action && action.kind === 'edit' && actionUser ? html`<${EditUserModal} user=${actionUser} onClose=${function () { setAction(null); }} />` : null}
       ${action && action.kind === 'password' && actionUser ? html`<${ResetPasswordModal} user=${actionUser} onClose=${function () { setAction(null); }} />` : null}
@@ -348,7 +348,7 @@
     }
     return html`<${ActionForm} title="Corregir datos" subtitle=${B.data.USER_TYPES[user.type].label}
       onClose=${props.onClose} size="wide" submitLabel="Guardar cambios" notice="Datos del usuario actualizados."
-      onSubmit=${function () { B.services.adminUpdateUser(app.user.id, user.id, form); }}>
+      onSubmit=${function () { return B.services.adminUpdateUser(app.user.id, user.id, form); }}>
       <div className="callout callout--info mb-16">
         <${Icon} name="info" size=${18} />
         <div>Estos datos solo los puede modificar la biblioteca. El cambio queda en el historial y se notifica al usuario.</div>
@@ -386,7 +386,7 @@
     return html`<${ActionForm} title="Restablecer contraseña" subtitle=${user.name}
       onClose=${props.onClose} submitLabel="Asignar contraseña temporal"
       notice="Contraseña temporal asignada."
-      onSubmit=${function () { B.services.resetPassword(app.user.id, user.id, password); }}>
+      onSubmit=${function () { return B.services.resetPassword(app.user.id, user.id, password); }}>
       <div className="callout callout--warn mb-16">
         <${Icon} name="shield" size=${18} />
         <div>Hazlo solo después de identificar a la persona en el mostrador. Entrégale la contraseña en persona; el sistema le pedirá cambiarla desde su perfil.</div>
@@ -407,7 +407,7 @@
       subtitle=${user.name + ' · ' + (user.matricula || 'Sin matrícula')}
       onClose=${props.onClose} notice="Advertencia registrada y notificada al usuario." size="wide"
       submitLabel="Registrar advertencia"
-      onSubmit=${function () { B.services.issueWarning(app.user.id, user.id, { reason: reason, message: message }); }}>
+      onSubmit=${function () { return B.services.issueWarning(app.user.id, user.id, { reason: reason, message: message }); }}>
       <div className="callout callout--warn mb-16">
         <${Icon} name="alert" size=${18} />
         <div>El usuario recibirá un aviso en su cuenta. Al acumular ${B.store.getDb().settings.warningLimit} advertencias vigentes, la cuenta se suspende automáticamente.</div>
@@ -447,7 +447,7 @@
       onClose=${props.onClose} tone="danger" size="wide"
       notice="Cuenta suspendida y usuario notificado."
       submitLabel="Suspender cuenta"
-      onSubmit=${function () { B.services.suspendUser(app.user.id, user.id, { cause: cause, note: note }); }}>
+      onSubmit=${function () { return B.services.suspendUser(app.user.id, user.id, { cause: cause, note: note }); }}>
       <div className="callout callout--danger mb-16">
         <${Icon} name="ban" size=${19} />
         <div>La cuenta no podrá solicitar préstamos mientras esté suspendida. El motivo se mostrará al usuario en su perfil y en sus notificaciones.</div>
@@ -491,7 +491,7 @@
       onClose=${props.onClose} size="wide"
       notice="Cuenta reactivada."
       submitLabel="Reactivar cuenta"
-      onSubmit=${function () { B.services.reactivateUser(app.user.id, user.id, { resolution: resolution, note: note }); }}>
+      onSubmit=${function () { return B.services.reactivateUser(app.user.id, user.id, { resolution: resolution, note: note }); }}>
       <div className="detail-grid mb-16">
         <div><div className="detail-label">Motivo de la suspensión</div><div className="detail-value">${suspension.reason || 'No registrado'}</div></div>
         <div><div className="detail-label">Fecha</div><div className="detail-value">${H.formatDateTime(suspension.at)}</div></div>

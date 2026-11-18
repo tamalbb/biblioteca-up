@@ -108,8 +108,9 @@
       if (due > maximum) setDue(maximum);
     }
 
-    function submit(event) {
+    async function submit(event) {
       if (event) event.preventDefault();
+      if (saving) return;
       setError('');
       if (!accepted) {
         setError('Confirma tu compromiso de devolver el libro en la fecha indicada.');
@@ -117,7 +118,7 @@
       }
       setSaving(true);
       try {
-        B.services.requestLoan(app.user.id, {
+        await B.services.requestLoan(app.user.id, {
           bookId: book.id,
           pickupDate: pickup,
           dueDate: due,

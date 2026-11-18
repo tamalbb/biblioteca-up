@@ -1,5 +1,5 @@
-/* Punto de entrada de la aplicación. Inicializa la base local, ejecuta la
-   revisión periódica de vencimientos y monta la interfaz según la sesión. */
+/* Punto de entrada de la aplicación. Carga los datos desde el servidor y monta
+   la interfaz según la sesión. */
 (function (global) {
   'use strict';
 
@@ -9,8 +9,6 @@
   const html = B.ui.html;
   const { useState, useEffect, useCallback, useMemo } = React;
   const { AppContext, ToastHost, AuthScreen, AppShell } = B.ui;
-
-  const SWEEP_INTERVAL = 60000;
 
   function readHash() {
     const raw = String(global.location.hash || '');
@@ -24,6 +22,8 @@
 
   function normalizeRoute(route, user) {
     if (!user) return route;
+    // El servidor no permite operar hasta cambiar una contraseña temporal.
+    if (user.mustChangePassword) return 'perfil';
     if (user.role === 'admin') {
       if (B.ui.AdminRoutes.indexOf(route) >= 0 || B.ui.SharedRoutes.indexOf(route) >= 0) return route;
       return 'admin';
@@ -134,32 +134,23 @@
       }, tone === 'error' ? 6500 : 4200);
     }, []);
 
-    const logout = useCallback(function (message) {
-      B.store.setSession(null);
+    const leaveSession = useCallback(function (message) {
       B.ui.clearViewMemory();
       setRawRoute('');
       if (global.location.hash) global.location.hash = '';
-      notify(typeof message === 'string' ? message : 'Sesión cerrada.', 'neutral');
+      notify(message, 'neutral');
     }, [notify]);
 
-    useEffect(function () {
-      if (user) B.store.touchSession();
-    }, [user, route]);
+    const logout = useCallback(function (message) {
+      B.store.logout();
+      leaveSession(typeof message === 'string' ? message : 'Sesión cerrada.');
+    }, [leaveSession]);
 
-    // La sesión caduca por inactividad; se comprueba al volver a la pestaña
-    // y cada minuto mientras la aplicación está abierta.
     useEffect(function () {
-      if (!user) return undefined;
-      function check() {
-        if (B.store.sessionExpired()) logout('Tu sesión caducó por inactividad. Inicia sesión de nuevo.');
-      }
-      const timer = global.setInterval(check, 60000);
-      document.addEventListener('visibilitychange', check);
-      return function () {
-        global.clearInterval(timer);
-        document.removeEventListener('visibilitychange', check);
-      };
-    }, [user, logout]);
+      return B.store.onSessionLost(function () {
+        leaveSession('Tu sesión terminó. Inicia sesión de nuevo.');
+      });
+    }, [leaveSession]);
 
     // Redirección automática cuando cambia la sesión o el rol.
     useEffect(function () {
@@ -173,7 +164,10 @@
     }, [user, rawRoute, navigate]);
 
     useEffect(function () {
-      if (!user) return;
+      if (!user) {
+        document.title = 'Biblioteca | Sistema de préstamos';
+        return;
+      }
       document.title = (B.ui.RouteTitles[route] || 'Biblioteca') + ' | ' + (db.settings.libraryName || 'Biblioteca');
     }, [route, user, db]);
 
@@ -204,9 +198,9 @@
     <//>`;
   }
 
-  function start() {
+  async function start() {
     try {
-      B.store.init();
+      await B.store.init();
     } catch (err) {
       const container = document.getElementById('app');
       if (container) {
@@ -235,29 +229,9 @@
       return;
     }
 
-    try {
-      const changes = B.services.sweep();
-      if (changes > 0) console.info('Revisión de vencimientos aplicada:', changes, 'cambios.');
-    } catch (err) {
-      console.warn('No se pudo ejecutar la revisión de vencimientos:', err);
-    }
-
-    global.setInterval(function () {
-      try {
-        B.services.sweep();
-      } catch (err) {
-        console.warn('Revisión periódica interrumpida:', err);
-      }
-    }, SWEEP_INTERVAL);
-
+    B.store.startSync();
     const container = document.getElementById('app');
     ReactDOM.createRoot(container).render(html`<${ErrorBoundary}><${App} /><//>`);
-
-    if (B.images && B.images.hydrate) {
-      B.images.hydrate().catch(function (err) {
-        console.warn('No se pudieron cargar las imágenes guardadas:', err);
-      });
-    }
   }
 
   if (document.readyState === 'loading') {
