@@ -394,11 +394,17 @@ async function buildApp(ctx, options) {
   app.get('/api/images/:key', async function (req, reply) {
     await requireSession(req);
     H.assert(/^img_[0-9a-f-]{36}$/.test(req.params.key), 'No se encontró la imagen.', 'IMAGE_NOT_FOUND');
-    const found = await database.query(
-      `SELECT mime, encode(content, 'base64') AS content FROM images WHERE key = $1`, [req.params.key]);
+    const meta = await database.query('SELECT mime FROM images WHERE key = $1', [req.params.key]);
+    H.assert(meta.rows.length, 'No se encontró la imagen.', 'IMAGE_NOT_FOUND');
+    // El navegador debe preguntar siempre: así respeta el cierre de sesión y
+    // las imágenes borradas, también en computadoras compartidas.
+    const etag = '"' + req.params.key + '"';
+    reply.header('Cache-Control', 'private, no-cache');
+    reply.header('ETag', etag);
+    if (req.headers['if-none-match'] === etag) return reply.code(304).send();
+    const found = await database.query(`SELECT encode(content, 'base64') AS content FROM images WHERE key = $1`, [req.params.key]);
     H.assert(found.rows.length, 'No se encontró la imagen.', 'IMAGE_NOT_FOUND');
-    reply.header('Content-Type', found.rows[0].mime);
-    reply.header('Cache-Control', 'private, max-age=86400, immutable');
+    reply.header('Content-Type', meta.rows[0].mime);
     return reply.send(Buffer.from(found.rows[0].content, 'base64'));
   });
 

@@ -327,6 +327,10 @@ suite('las imágenes se guardan aparte y requieren sesión', async function (t) 
   assert.equal(image.status, 200);
   assert.equal(image.raw.headers['content-type'], 'image/png');
   assert.equal(image.raw.headers['x-content-type-options'], 'nosniff');
+  assert.equal(image.raw.headers['cache-control'], 'private, no-cache');
+  const cached = await t.call('GET', url, { token: user.token, headers: { 'if-none-match': image.raw.headers.etag } });
+  assert.equal(cached.status, 304);
+  assert.equal((await t.call('GET', url, { headers: { 'if-none-match': image.raw.headers.etag } })).status, 401);
 
   assert.equal((await t.command(adm.token, 'updateBook', bookId, { cover: url, copiesTotal: 2 })).status, 200);
   book = (await t.state(adm.token)).books.find(function (b) { return b.id === bookId; });
