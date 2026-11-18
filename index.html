@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="es-MX">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f2247" />
+  <meta name="description" content="Sistema de préstamos de la biblioteca: catálogo, solicitudes, devoluciones y control de usuarios." />
+  <title>Biblioteca | Sistema de préstamos</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='18' fill='%230f2247'/%3E%3Cpath d='M24 24h22a10 10 0 0 1 10 10v42a8 8 0 0 0-8-8H24z' fill='none' stroke='%23c8961e' stroke-width='6' stroke-linejoin='round'/%3E%3Cpath d='M76 24H54a10 10 0 0 0-10 10v42a8 8 0 0 1 8-8h24z' fill='none' stroke='%23ffffff' stroke-width='6' stroke-linejoin='round'/%3E%3C/svg%3E" />
+  <!-- Sin servidor no hay cabeceras HTTP: la política de contenido se declara aquí.
+       Solo se permiten archivos propios e imágenes incrustadas (fotos y portadas). -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; form-action 'none'" />
+  <meta name="referrer" content="no-referrer" />
+  <link rel="stylesheet" href="assets/css/app.css" />
+</head>
+<body>
+  <div id="app">
+    <div class="auth-panel" style="min-height:100vh">
+      <div class="auth-card">
+        <h1>Cargando el sistema</h1>
+        <p class="auth-sub">Si este mensaje permanece, revisa que los archivos de la carpeta <strong>assets</strong> estén completos.</p>
+        <noscript>
+          <div class="callout callout--warn mt-16">
+            <div>Esta aplicación necesita JavaScript activado para funcionar.</div>
+          </div>
+        </noscript>
+      </div>
+    </div>
+  </div>
+
+  <!-- Dependencias locales: la aplicación no solicita recursos a terceros. -->
+  <script src="assets/js/vendor/react.production.min.js"></script>
+  <script src="assets/js/vendor/react-dom.production.min.js"></script>
+  <script src="assets/js/vendor/htm.umd.js"></script>
+
+  <!-- Núcleo: utilidades, datos, persistencia y reglas de negocio. -->
+  <script src="assets/js/core/helpers.js"></script>
+  <script src="assets/js/core/data.js"></script>
+  <script src="assets/js/core/store.js"></script>
+  <script src="assets/js/core/images.js"></script>
+  <script src="assets/js/core/services/shared.js"></script>
+  <script src="assets/js/core/services/auth.js"></script>
+  <script src="assets/js/core/services/accounts.js"></script>
+  <script src="assets/js/core/services/books.js"></script>
+  <script src="assets/js/core/services/loans.js"></script>
+  <script src="assets/js/core/services/catalog.js"></script>
+  <script src="assets/js/core/services/reports.js"></script>
+  <script src="assets/js/core/services/settings.js"></script>
+  <script src="assets/js/config.js"></script>
+
+  <!-- Interfaz. -->
+  <script src="assets/js/ui/primitives.js"></script>
+  <script src="assets/js/ui/auth.js"></script>
+  <script src="assets/js/ui/catalog.js"></script>
+  <script src="assets/js/ui/loans.js"></script>
+  <script src="assets/js/ui/admin/shared.js"></script>
+  <script src="assets/js/ui/admin/dashboard.js"></script>
+  <script src="assets/js/ui/admin/requests.js"></script>
+  <script src="assets/js/ui/admin/books.js"></script>
+  <script src="assets/js/ui/admin/users.js"></script>
+  <script src="assets/js/ui/admin/history.js"></script>
+  <script src="assets/js/ui/admin/settings.js"></script>
+  <script src="assets/js/ui/admin/reports.js"></script>
+  <script src="assets/js/ui/shell.js"></script>
+  <script src="assets/js/ui/app.js"></script>
+</body>
+</html>

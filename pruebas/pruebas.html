@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="es-MX">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Pruebas | Biblioteca</title>
+  <link rel="icon" href="data:," />
+  <link rel="stylesheet" href="../assets/css/app.css" />
+  <style>
+    .test-page { max-width: 960px; margin: 0 auto; padding: 32px 20px 64px; }
+    .test-summary { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; margin: 18px 0 24px; }
+    .test-count { font-size: 34px; font-weight: 650; line-height: 1; }
+    .test-row { display: flex; gap: 12px; align-items: flex-start; padding: 10px 14px; border-bottom: 1px solid var(--line); font-size: 13.5px; }
+    .test-row:last-child { border-bottom: 0; }
+    .test-mark { font-weight: 700; font-size: 11px; letter-spacing: 0.06em; padding: 2px 8px; border-radius: 99px; flex: 0 0 auto; margin-top: 1px; }
+    .test-mark.ok { background: var(--green-soft); color: var(--green); }
+    .test-mark.fail { background: var(--red-soft); color: var(--red); }
+    .test-detail { display: block; color: var(--red); font-size: 12.5px; margin-top: 3px; }
+    .test-note { font-size: 12.5px; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <main class="test-page">
+    <h1 style="font-size:30px;margin-top:4px">Pruebas de la lógica de la biblioteca</h1>
+    <p class="test-note mt-8">
+      Esta página ejecuta la misma batería que <code>node pruebas/ejecutar.js</code> sobre una base de datos temporal.
+      No modifica la información real de la aplicación.
+    </p>
+
+    <div class="test-summary" id="resumen">
+      <span class="test-count" id="conteo">—</span>
+      <span class="test-note" id="estado">Ejecutando pruebas…</span>
+    </div>
+
+    <div class="panel" id="resultados">
+      <div class="panel-body" id="lista">
+        <p class="small muted">Espera un momento.</p>
+      </div>
+    </div>
+
+    <p class="test-note mt-16">
+      Para que la comprobación de estilos se ejecute, abre esta página desde un servidor local
+      (<code>python -m http.server</code>) en lugar de abrir el archivo directamente.
+    </p>
+  </main>
+
+  <script src="../assets/js/core/helpers.js"></script>
+  <script src="../assets/js/core/data.js"></script>
+  <script src="../assets/js/core/store.js"></script>
+  <script src="../assets/js/core/images.js"></script>
+  <script src="../assets/js/core/services/shared.js"></script>
+  <script src="../assets/js/core/services/auth.js"></script>
+  <script src="../assets/js/core/services/accounts.js"></script>
+  <script src="../assets/js/core/services/books.js"></script>
+  <script src="../assets/js/core/services/loans.js"></script>
+  <script src="../assets/js/core/services/catalog.js"></script>
+  <script src="../assets/js/core/services/reports.js"></script>
+  <script src="../assets/js/core/services/settings.js"></script>
+  <script src="pruebas.js"></script>
+  <script>
+    (function () {
+      function render(results) {
+        var failed = results.filter(function (item) { return !item.ok; }).length;
+        var lista = document.getElementById('lista');
+        var conteo = document.getElementById('conteo');
+        var estado = document.getElementById('estado');
+        conteo.textContent = (results.length - failed) + ' / ' + results.length;
+        estado.textContent = failed === 0
+          ? 'Todas las pruebas se completaron correctamente.'
+          : failed + (failed === 1 ? ' prueba requiere atención.' : ' pruebas requieren atención.');
+        estado.style.color = failed === 0 ? 'var(--green)' : 'var(--red)';
+        lista.innerHTML = '';
+        results.forEach(function (item) {
+          var row = document.createElement('div');
+          row.className = 'test-row';
+          var mark = document.createElement('span');
+          mark.className = 'test-mark ' + (item.ok ? 'ok' : 'fail');
+          mark.textContent = item.ok ? 'CORRECTA' : 'FALLA';
+          var body = document.createElement('div');
+          body.style.flex = '1';
+          var name = document.createElement('div');
+          name.textContent = item.name;
+          body.appendChild(name);
+          if (!item.ok && item.detail) {
+            var detail = document.createElement('span');
+            detail.className = 'test-detail';
+            detail.textContent = item.detail;
+            body.appendChild(detail);
+          }
+          row.appendChild(mark);
+          row.appendChild(body);
+          lista.appendChild(row);
+        });
+      }
+
+      function run() {
+        try {
+          render(window.BiblioTests.run());
+        } catch (error) {
+          document.getElementById('estado').textContent = 'No se pudieron ejecutar las pruebas: ' + error.message;
+          document.getElementById('estado').style.color = 'var(--red)';
+        }
+      }
+
+      // La prueba de estilos necesita el texto de la hoja. Si el navegador
+      // bloquea la lectura (archivo abierto desde el disco), se omite.
+      if (window.fetch) {
+        fetch('../assets/css/app.css')
+          .then(function (response) { return response.ok ? response.text() : ''; })
+          .then(function (css) { window.BiblioTestAssets = { css: css }; })
+          .catch(function () { window.BiblioTestAssets = { css: '' }; })
+          .then(run);
+      } else {
+        run();
+      }
+    })();
+  </script>
+</body>
+</html>

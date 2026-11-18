@@ -1,0 +1,27 @@
+# Dependencias y compilados
+node_modules/
+dist/
+build/
+coverage/
+
+# Secretos y configuración local
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Respaldos exportados: contienen datos personales y hashes de contraseñas
+*respaldo*.json
+*backup*.json
+
+# Registros y temporales
+*.log
+*.tmp
+__pycache__/
+
+# Sistema y editores
+.DS_Store
+Thumbs.db
+desktop.ini
+.claude/
