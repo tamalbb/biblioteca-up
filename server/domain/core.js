@@ -15,8 +15,36 @@ const SCRIPTS = ['helpers.js', 'data.js', '@store'].concat(
     .map(function (name) { return path.join('services', name + '.js'); })
 );
 
+const CLOSED_LOANS = new Set(['devuelto', 'rechazado', 'cancelado']);
+
 function clone(value) {
   return JSON.parse(JSON.stringify(value));
+}
+
+/* El historial crece sin parar y no se modifica: avisos, auditoría y préstamos
+   cerrados se comparten entre versiones en lugar de copiarse en cada escritura.
+   Quedan congelados para que un cambio accidental falle en vez de pasar inadvertido. */
+function freezeHistory(db) {
+  [db.notifications, db.audit].forEach(function (items) {
+    items.forEach(function (item) { if (!Object.isFrozen(item)) Object.freeze(item); });
+  });
+  db.loans.forEach(function (loan) {
+    if (CLOSED_LOANS.has(loan.status) && !Object.isFrozen(loan)) Object.freeze(loan);
+  });
+  return db;
+}
+
+function draftOf(db) {
+  return Object.assign({}, db, {
+    meta: clone(db.meta),
+    settings: clone(db.settings),
+    counters: clone(db.counters),
+    users: clone(db.users),
+    books: clone(db.books),
+    loans: db.loans.map(function (loan) { return Object.isFrozen(loan) ? loan : clone(loan); }),
+    notifications: db.notifications.slice(),
+    audit: db.audit.slice()
+  });
 }
 
 function createCore(options) {
@@ -40,10 +68,10 @@ function createCore(options) {
     getSessionUserId: function () { return current ? current.actorId : null; },
     transaction: function (mutator) {
       if (!current) throw new Error('Transacción fuera de una operación del servidor.');
-      const draft = clone(current.db);
+      const draft = draftOf(current.db);
       const result = mutator(draft);
       draft.meta = Object.assign({}, draft.meta, { updatedAt: sandbox.Biblio.helpers.nowISO() });
-      current.db = draft;
+      current.db = freezeHistory(draft);
       current.dirty = true;
       return result;
     }
@@ -99,7 +127,7 @@ function createCore(options) {
     return outcome;
   }
 
-  return { B: B, H: H, S: S, C: S._shared, run: run, burnPasswordCheck: burnPasswordCheck };
+  return { B: B, H: H, S: S, C: S._shared, run: run, burnPasswordCheck: burnPasswordCheck, freezeHistory: freezeHistory };
 }
 
 module.exports = { createCore: createCore, clone: clone };

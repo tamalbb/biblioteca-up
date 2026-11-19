@@ -65,6 +65,7 @@ async function buildApp(ctx, options) {
   });
 
   await app.register(require('@fastify/cookie'));
+  await app.register(require('@fastify/compress'), { global: true, encodings: ['gzip'], threshold: 2048 });
   await app.register(require('@fastify/rate-limit'), {
     global: true,
     max: config.globalRateLimit,
@@ -347,6 +348,18 @@ async function buildApp(ctx, options) {
       return { db: db, user: user };
     });
     return stateFor(read.result.db, read.result.user, read.revision);
+  });
+
+  app.get('/api/audit', async function (req) {
+    const userId = await requireSession(req);
+    const read = await engine.read(userId, function (api) {
+      const db = api.S._shared.db();
+      const user = api.C.findUser(db, userId);
+      H.assert(user, 'Tu sesión ya no es válida.', 'AUTH_REQUIRED');
+      H.assert(user.role === 'admin', 'Esta acción requiere permisos de administrador.', 'FORBIDDEN');
+      return db.audit;
+    });
+    return { audit: read.result, revision: read.revision };
   });
 
   // Consulta ligera para saber si hay cambios y si la sesión sigue vigente.

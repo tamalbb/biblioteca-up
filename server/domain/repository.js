@@ -71,6 +71,7 @@ function imageKeyOf(url) {
 // Las imágenes salen del documento: viven en su tabla y se sirven por URL.
 async function storeImages(q, items, previous, field, nowIso) {
   for (const item of items) {
+    if (previous.get(item.id) === item) continue;
     const value = item[field];
     const match = typeof value === 'string' ? IMAGE_RE.exec(value) : null;
     if (match) {
@@ -100,13 +101,15 @@ async function saveDb(q, before, after, nowIso) {
 
   const usersById = byId(after.users);
   for (const name of ['users', 'books', 'loans', 'notifications', 'audit']) {
-    const previous = byId(before[name]);
-    const nextIds = new Set(after[name].map(function (item) { return item.id; }));
-    previous.forEach(function (_item, id) {
-      if (!nextIds.has(id)) throw new Error('Una operación intentó eliminar ' + name + '/' + id + '.');
-    });
-    for (const item of after[name]) {
-      const old = previous.get(item.id);
+    // Las operaciones solo agregan al final: cada registro conserva su posición.
+    const previous = before[name];
+    const next = after[name];
+    if (next.length < previous.length) throw new Error('Una operación intentó eliminar registros de ' + name + '.');
+    for (let index = 0; index < next.length; index++) {
+      const item = next[index];
+      const old = previous[index];
+      if (item === old) continue;
+      if (old && old.id !== item.id) throw new Error('Una operación alteró el orden de ' + name + '.');
       if (old && (name === 'audit' || JSON.stringify(old) === JSON.stringify(item))) continue;
       await q.query(WRITERS[name].sql, WRITERS[name].params(item));
       if (name === 'notifications' && !old) await queueNotificationEmail(q, item, usersById, after.settings, nowIso);

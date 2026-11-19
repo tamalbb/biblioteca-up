@@ -220,6 +220,9 @@
       startupNotice = null;
       return notice;
     },
+    loadAudit: function () {
+      return request('GET', '/api/audit').then(function (data) { return data.audit; });
+    },
     resendVerification: function () {
       return request('POST', '/api/email/resend', {});
     },

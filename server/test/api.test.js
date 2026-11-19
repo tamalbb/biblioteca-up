@@ -410,6 +410,55 @@ suite('restablecer la contraseña por correo también confirma la dirección', a
   assert.equal((await t.state(login.token)).users[0].emailVerified, true);
 });
 
+suite('el historial completo es solo para administración y el estado se mantiene ligero', async function (t) {
+  const adm = await t.admin();
+  const user = await t.visitor();
+  await t.ctx.engine.write(null, function (api) {
+    api.B.store.transaction(function (draft) {
+      for (let i = 0; i < 150; i++) api.C.addAudit(draft, { id: adm.id, name: 'Responsable' }, 'prueba ' + i, 'user', user.id, '');
+      for (let i = 0; i < 250; i++) api.C.notify(draft, user.id, { kind: 'solicitud', title: 'Aviso ' + i, message: 'Texto' });
+    });
+    api.B.store.transaction(function (draft) {
+      draft.notifications.forEach(function (n, index) {
+        if (n.userId === user.id && n.title !== 'Aviso 0') draft.notifications[index] = Object.assign({}, n, { read: true });
+      });
+    });
+  });
+  const state = await t.state(adm.token);
+  assert.equal(state.audit.length, 100);
+  assert.ok(state.auditTotal > 150);
+  assert.equal(state.audit[state.audit.length - 1].action, 'prueba 149');
+  assert.equal((await t.call('GET', '/api/audit')).status, 401);
+  assert.equal((await t.call('GET', '/api/audit', { token: user.token })).status, 403);
+  const full = await t.call('GET', '/api/audit', { token: adm.token });
+  assert.equal(full.body.audit.length, state.auditTotal);
+  const own = (await t.state(user.token)).notifications;
+  assert.equal(own.length, 201, 'conserva los recientes y todo lo no leído');
+  assert.ok(own.some(function (n) { return n.title === 'Aviso 0' && !n.read; }));
+  const zipped = await t.call('GET', '/api/state', { token: adm.token, headers: { 'accept-encoding': 'gzip' } });
+  assert.equal(zipped.raw.headers['content-encoding'], 'gzip');
+});
+
+suite('el historial compartido se persiste y no se puede alterar por accidente', async function (t) {
+  const adm = await t.admin();
+  const bookId = await t.book(adm.token, 1);
+  const user = await t.visitor();
+  const request = await t.loan(user.token, bookId);
+  await t.command(adm.token, 'approveLoan', request.id);
+  await t.command(adm.token, 'deliverLoan', request.id, { identityConfirmed: true });
+  await t.command(adm.token, 'returnLoan', request.id, {});
+  const note = (await t.state(user.token)).notifications.find(function (n) { return !n.read; });
+  assert.equal((await t.command(user.token, 'markNotificationRead', note.id)).status, 200);
+  const stored = await t.database.query('SELECT data FROM notifications WHERE id = $1', [note.id]);
+  assert.equal(stored.rows[0].data.read, true);
+  await assert.rejects(t.ctx.engine.write(null, function (api) {
+    api.B.store.transaction(function (draft) {
+      draft.loans.find(function (l) { return l.id === request.id; }).status = 'entregado';
+    });
+  }), TypeError);
+  assert.equal((await t.database.query('SELECT status FROM loans WHERE id = $1', [request.id])).rows[0].status, 'devuelto');
+});
+
 suite('publica la interfaz sin exponer el resto del proyecto', async function (t) {
   const page = await t.call('GET', '/');
   assert.equal(page.status, 200);

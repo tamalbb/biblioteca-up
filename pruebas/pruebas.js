@@ -832,6 +832,15 @@
       ok(userById('usr_admin').emailVerified !== false, 'El personal no requiere confirmación');
     });
 
+    test('AM. Marcar avisos como leídos no modifica los registros anteriores', function () {
+      const id = newVisitor();
+      const before = S.notificationsFor(id)[0];
+      Object.freeze(before);
+      S.markNotificationRead(id, before.id);
+      eq(before.read, false, 'El registro anterior se conserva');
+      eq(S.notificationsFor(id)[0].read, true);
+    });
+
     function findBookCover(id) {
       const book = db().books.find(function (b) { return b.id === id; });
       return book ? book.cover : null;

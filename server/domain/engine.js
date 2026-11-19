@@ -16,7 +16,9 @@ function createEngine(database, core, now) {
 
   async function snapshot(q) {
     const revision = await repository.readRevision(q);
-    if (!cache || cache.revision !== revision) cache = { revision: revision, db: await repository.loadDb(q) };
+    if (!cache || cache.revision !== revision) {
+      cache = { revision: revision, db: core.freezeHistory(await repository.loadDb(q)) };
+    }
     return cache;
   }
 

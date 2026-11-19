@@ -32,8 +32,24 @@
     const [tab, setTab] = usePersistentState('historial.tab', 'operaciones');
     const [query, setQuery] = usePersistentState('historial.query', '');
     const [limit, setLimit] = useState(100);
+    // El historial completo solo se descarga al consultar esta sección.
+    const [fullAudit, setFullAudit] = useState(null);
+    const [auditError, setAuditError] = useState('');
 
-    const audit = useMemo(function () { return B.services.auditLog(query); }, [db, query]);
+    React.useEffect(function () {
+      let active = true;
+      B.store.loadAudit().then(function (items) {
+        if (!active) return;
+        setFullAudit(items);
+        setAuditError('');
+      }, function (err) {
+        if (active) setAuditError(err.message);
+      });
+      return function () { active = false; };
+    }, [db.revision]);
+
+    const audit = useMemo(function () { return B.services.auditLog(query, fullAudit || db.audit); }, [db, query, fullAudit]);
+    const auditCount = fullAudit ? fullAudit.length : db.auditTotal;
     const delays = useMemo(function () {
       return db.loans.filter(function (loan) {
         if (loan.status === 'vencido' || loan.lateDaysAtReturn > 0) return true;
@@ -74,7 +90,7 @@
       <div className="tabs" role="tablist">
         <button type="button" role="tab" aria-selected=${tab === 'operaciones'}
           className=${'tab' + (tab === 'operaciones' ? ' is-active' : '')} onClick=${function () { setTab('operaciones'); }}>
-          Operaciones <span className="tab-count">${db.audit.length}</span>
+          Operaciones <span className="tab-count">${auditCount}</span>
         </button>
         <button type="button" role="tab" aria-selected=${tab === 'retrasos'}
           className=${'tab' + (tab === 'retrasos' ? ' is-active' : '')} onClick=${function () { setTab('retrasos'); }}>
@@ -83,13 +99,19 @@
       </div>
 
       ${tab === 'operaciones' ? html`<div>
+        ${!fullAudit ? html`<div className=${'callout mb-16 callout--' + (auditError ? 'danger' : 'info')} role="status">
+          <${Icon} name=${auditError ? 'alert' : 'clock'} size=${18} />
+          <div>${auditError
+            ? 'No se pudo cargar el historial completo: ' + auditError + ' Se muestran solo las operaciones recientes.'
+            : 'Cargando el historial completo. Mientras tanto se muestran las operaciones recientes.'}</div>
+        </div>` : null}
         <div className="filters-bar">
           <div className="filter-search">
             <${Icon} name="search" size=${17} />
             <input className="input" type="search" value=${query} placeholder="Buscar por acción, responsable o detalle"
               aria-label="Buscar en el historial" onChange=${function (e) { setQuery(e.target.value); setLimit(100); }} />
           </div>
-          <button type="button" className="btn btn--secondary" disabled=${audit.length === 0}
+          <button type="button" className="btn btn--secondary" disabled=${!fullAudit || audit.length === 0}
             onClick=${function () {
               exportCSV('historial', ['Fecha', 'Responsable', 'Acción', 'Detalle'], audit.map(function (item) {
                 return [H.formatDateTime(item.at), item.actorName, item.action, item.detail];

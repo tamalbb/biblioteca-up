@@ -51,8 +51,8 @@
     const item = database.notifications.find(function (n) { return n.id === notificationId && n.userId === userId; });
     if (!item || item.read) return;
     B.store.transaction(function (draft) {
-      const target = draft.notifications.find(function (n) { return n.id === notificationId; });
-      if (target) target.read = true;
+      const index = draft.notifications.findIndex(function (n) { return n.id === notificationId; });
+      if (index >= 0) draft.notifications[index] = Object.assign({}, draft.notifications[index], { read: true });
     }, { bestEffort: true }); // Abrir un aviso no debe fallar si no se puede guardar.
   }
 
@@ -62,8 +62,8 @@
     const hasUnread = database.notifications.some(function (n) { return n.userId === userId && !n.read; });
     if (!hasUnread) return;
     B.store.transaction(function (draft) {
-      draft.notifications.forEach(function (n) {
-        if (n.userId === userId) n.read = true;
+      draft.notifications.forEach(function (n, index) {
+        if (n.userId === userId && !n.read) draft.notifications[index] = Object.assign({}, n, { read: true });
       });
     });
   }
@@ -77,9 +77,9 @@
     return db().notifications.filter(function (n) { return n.userId === userId && !n.read; }).length;
   }
 
-  function auditLog(query) {
+  function auditLog(query, source) {
     const q = query || '';
-    return db().audit.slice()
+    return (source || db().audit).slice()
       .filter(function (item) { return H.matches(q, [item.action, item.actorName, item.detail, item.entity]); })
       .sort(function (a, b) { return new Date(b.at) - new Date(a.at); });
   }
