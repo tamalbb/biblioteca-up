@@ -1,0 +1,31 @@
+# Práctica 10 · Prueba local de la imagen con una base MySQL 8.4 desechable.
+# Uso: docker compose up --build    y abrir http://localhost:3000
+# Las claves de aquí son solo para tu equipo; en AWS se usan las de Secrets Manager.
+services:
+  db:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: raiz-local
+      MYSQL_DATABASE: biblioteca
+      MYSQL_USER: biblioteca_app
+      MYSQL_PASSWORD: clave-local
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-praiz-local"]
+      interval: 5s
+      retries: 20
+
+  app:
+    build: .
+    image: biblioteca-up:local
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "3000:3000"
+    environment:
+      # En local se corre como desarrollo: sin https ni SMTP, los correos salen en la consola.
+      NODE_ENV: development
+      APP_URL: http://localhost:3000
+      APP_TIMEZONE: America/Mazatlan
+      DATABASE_URL: mysql://biblioteca_app:clave-local@db:3306/biblioteca
+      SETUP_TOKEN: codigo-local

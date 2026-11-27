@@ -2,12 +2,10 @@
 
 const repository = require('./repository');
 
-const WRITE_LOCK = 727001;
-
-/* Punto único de acceso a los datos. Las escrituras se serializan con un
-   bloqueo de PostgreSQL, de modo que dos peticiones nunca deciden sobre la
-   misma disponibilidad, aunque haya varias instancias del servidor. */
-function createEngine(database, core, now) {
+/* Punto único de acceso a los datos. Las escrituras se serializan bloqueando la
+   fila de estado, de modo que dos peticiones nunca deciden sobre la misma
+   disponibilidad, aunque el balanceador las envíe a servidores distintos. */
+function createEngine(database, core, now, images, logger) {
   let cache = null;
 
   function nowIso() {
@@ -39,21 +37,30 @@ function createEngine(database, core, now) {
   async function write(actorId, fn, options) {
     const opts = options || {};
     let next = null;
+    let removedImages = [];
     const outcome = await database.tx(async function (q) {
-      await q.query('SELECT pg_advisory_xact_lock($1::bigint)', [WRITE_LOCK]);
+      await q.query('SELECT id FROM app_state WHERE id = 1 FOR UPDATE');
       const current = await snapshot(q);
       const prepared = opts.prepare ? await opts.prepare(q) : undefined;
       const run = core.run(current.db, actorId, function (api) { return fn(api, prepared); });
       if (run.error && run.error.name !== 'AppError') throw run.error;
       let revision = current.revision;
       if (run.dirty) {
-        revision = await repository.saveDb(q, current.db, run.db, nowIso());
+        const saved = await repository.saveDb(q, current.db, run.db, nowIso(), images);
+        revision = saved.revision;
+        removedImages = saved.removedImages;
         next = { revision: revision, db: run.db };
       }
       if (!run.error && opts.after) await opts.after(q, run.result, prepared);
       return { result: run.result, error: run.error, revision: revision };
     });
     if (next) cache = next;
+    // Se borran después de confirmar: si algo falla antes, la imagen sigue existiendo.
+    for (const key of removedImages) {
+      await images.remove(key).catch(function (err) {
+        if (logger) logger.warn({ err: err, key: key }, 'No se pudo borrar una imagen');
+      });
+    }
     if (outcome.error) throw outcome.error;
     return { result: outcome.result, revision: outcome.revision };
   }

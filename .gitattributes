@@ -1,0 +1,2 @@
+# Los scripts se ejecutan en Linux: siempre con fin de línea LF, aunque se editen en Windows.
+*.sh text eol=lf

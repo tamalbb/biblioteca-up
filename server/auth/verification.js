@@ -11,12 +11,13 @@ function createVerification(config, now) {
 
   // Cada envío reemplaza el enlace anterior y queda ligado a ese correo.
   async function issue(q, user) {
+    const d = q.dialect;
     const token = newToken();
     const at = now();
-    await q.query('DELETE FROM email_verifications WHERE user_id = $1', [user.id]);
+    await q.query('DELETE FROM email_verifications WHERE user_id = ?', [user.id]);
     await q.query(
-      `INSERT INTO email_verifications (token_hash, user_id, email, created_at, expires_at)
-       VALUES ($1, $2, $3, $4::text::timestamptz, $5::text::timestamptz)`,
+      'INSERT INTO email_verifications (token_hash, user_id, email, created_at, expires_at) VALUES (?, ?, ?, ' +
+        d.ts('?') + ', ' + d.ts('?') + ')',
       [hashToken(token), user.id, user.email, iso(at), iso(at + VALID_HOURS * 3600000)]
     );
     await queueEmail(q, {
@@ -30,20 +31,19 @@ function createVerification(config, now) {
 
   async function find(q, token) {
     const result = await q.query(
-      `SELECT user_id, email FROM email_verifications
-       WHERE token_hash = $1 AND expires_at > $2::text::timestamptz`,
+      'SELECT user_id, email FROM email_verifications WHERE token_hash = ? AND expires_at > ' + q.dialect.ts('?'),
       [hashToken(token), iso(now())]
     );
     return result.rows[0] || null;
   }
 
   function consume(q, userId) {
-    return q.query('DELETE FROM email_verifications WHERE user_id = $1', [userId]);
+    return q.query('DELETE FROM email_verifications WHERE user_id = ?', [userId]);
   }
 
   async function recentlySent(q, userId) {
     const result = await q.query(
-      'SELECT 1 FROM email_verifications WHERE user_id = $1 AND created_at > $2::text::timestamptz',
+      'SELECT 1 AS found FROM email_verifications WHERE user_id = ? AND created_at > ' + q.dialect.ts('?'),
       [userId, iso(now() - RESEND_AFTER_SECONDS * 1000)]
     );
     return result.rows.length > 0;

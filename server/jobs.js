@@ -6,13 +6,14 @@ const OUTBOX_RETENTION_DAYS = 30;
 
 async function runMaintenance(ctx) {
   const swept = await ctx.engine.write(null, function (api) { return api.S.sweep(); });
+  const d = ctx.database.dialect;
   const nowIso = ctx.engine.nowIso();
   const cutoff = new Date(ctx.now() - OUTBOX_RETENTION_DAYS * 86400000).toISOString();
   await ctx.database.query(
-    'DELETE FROM sessions WHERE expires_at <= $1::text::timestamptz OR idle_expires_at <= $1::text::timestamptz', [nowIso]);
-  await ctx.database.query('DELETE FROM password_resets WHERE expires_at <= $1::text::timestamptz', [nowIso]);
-  await ctx.database.query('DELETE FROM email_verifications WHERE expires_at <= $1::text::timestamptz', [nowIso]);
-  await ctx.database.query(`DELETE FROM email_outbox WHERE status = 'sent' AND sent_at <= $1::text::timestamptz`, [cutoff]);
+    'DELETE FROM sessions WHERE expires_at <= ' + d.ts('?') + ' OR idle_expires_at <= ' + d.ts('?'), [nowIso, nowIso]);
+  await ctx.database.query('DELETE FROM password_resets WHERE expires_at <= ' + d.ts('?'), [nowIso]);
+  await ctx.database.query('DELETE FROM email_verifications WHERE expires_at <= ' + d.ts('?'), [nowIso]);
+  await ctx.database.query("DELETE FROM email_outbox WHERE status = 'sent' AND sent_at <= " + d.ts('?'), [cutoff]);
   return swept.result;
 }
 

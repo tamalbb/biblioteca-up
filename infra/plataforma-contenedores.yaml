@@ -1,0 +1,199 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Práctica 12 · Plataforma de contenedores del Sistema de Préstamos de Biblioteca (equipo Up):
+  agrupamiento ECS, bitácoras, roles de ejecución y de tarea, grupo de seguridad de las tareas
+  y grupo destino del balanceador. No contiene ningún valor sensible.
+
+Parameters:
+  Ambiente:
+    Type: String
+    Default: iac
+    AllowedPattern: '[a-z0-9-]+'
+    Description: Sufijo de los nombres. Con "iac" no choca con lo creado a mano en la práctica 11.
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+    Description: Red de la práctica 5.
+  SgBalanceador:
+    Type: AWS::EC2::SecurityGroup::Id
+    Description: Grupo de seguridad del balanceador de la práctica 8.
+  SgBaseDatos:
+    Type: AWS::EC2::SecurityGroup::Id
+    Description: Grupo de seguridad de RDS de la práctica 6.
+  Bucket:
+    Type: String
+    Default: biblioteca-up-596639492392
+  SecretoProduccionArn:
+    Type: String
+    Description: ARN completo del secreto biblioteca/produccion.
+  SecretoBaseDatosArn:
+    Type: String
+    Description: ARN completo del secreto biblioteca/db de la práctica 14.
+  ClaveKmsArn:
+    Type: String
+    Default: ''
+    Description: ARN de la clave KMS de la práctica 14. Vacío si los secretos usan la clave administrada por AWS.
+  RetencionBitacoras:
+    Type: Number
+    Default: 30
+    AllowedValues: [7, 14, 30, 60, 90]
+
+Conditions:
+  ConClaveKms: !Not [!Equals [!Ref ClaveKmsArn, '']]
+
+Resources:
+  Bitacoras:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /ecs/biblioteca-up-${Ambiente}
+      RetentionInDays: !Ref RetencionBitacoras
+      Tags:
+        - { Key: proyecto, Value: biblioteca }
+        - { Key: equipo, Value: Up }
+        - { Key: ambiente, Value: !Ref Ambiente }
+
+  Agrupamiento:
+    Type: AWS::ECS::Cluster
+    Properties:
+      ClusterName: !Sub biblioteca-up-${Ambiente}
+      ClusterSettings:
+        - { Name: containerInsights, Value: disabled }
+      Tags:
+        - { Key: proyecto, Value: biblioteca }
+        - { Key: equipo, Value: Up }
+        - { Key: ambiente, Value: !Ref Ambiente }
+
+  RolEjecucion:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub biblioteca-ecs-ejecucion-${Ambiente}
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ecs-tasks.amazonaws.com }
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals: { 'aws:SourceAccount': !Ref AWS::AccountId }
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
+      Policies:
+        - PolicyName: configuracion
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref SecretoProduccionArn
+              - !If
+                - ConClaveKms
+                - Effect: Allow
+                  Action: kms:Decrypt
+                  Resource: !Ref ClaveKmsArn
+                  Condition:
+                    StringEquals: { 'kms:ViaService': !Sub 'secretsmanager.${AWS::Region}.amazonaws.com' }
+                - !Ref AWS::NoValue
+      Tags:
+        - { Key: proyecto, Value: biblioteca }
+        - { Key: equipo, Value: Up }
+        - { Key: ambiente, Value: !Ref Ambiente }
+
+  RolTarea:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub biblioteca-ecs-tarea-${Ambiente}
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ecs-tasks.amazonaws.com }
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals: { 'aws:SourceAccount': !Ref AWS::AccountId }
+      Policies:
+        - PolicyName: app
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [s3:GetObject, s3:PutObject, s3:DeleteObject]
+                Resource: !Sub arn:aws:s3:::${Bucket}/imagenes/*
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !Sub arn:aws:s3:::${Bucket}
+                Condition:
+                  StringLike: { 's3:prefix': 'imagenes/*' }
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Ref SecretoBaseDatosArn
+              - !If
+                - ConClaveKms
+                - Effect: Allow
+                  Action: kms:Decrypt
+                  Resource: !Ref ClaveKmsArn
+                  Condition:
+                    StringEquals: { 'kms:ViaService': !Sub 'secretsmanager.${AWS::Region}.amazonaws.com' }
+                - !Ref AWS::NoValue
+      Tags:
+        - { Key: proyecto, Value: biblioteca }
+        - { Key: equipo, Value: Up }
+        - { Key: ambiente, Value: !Ref Ambiente }
+
+  SgTareas:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: !Sub biblioteca-tareas-sg-${Ambiente}
+      GroupDescription: Tareas ECS de la biblioteca, solo reciben trafico del balanceador
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 3000
+          ToPort: 3000
+          SourceSecurityGroupId: !Ref SgBalanceador
+      Tags:
+        - { Key: proyecto, Value: biblioteca }
+        - { Key: equipo, Value: Up }
+        - { Key: ambiente, Value: !Ref Ambiente }
+
+  BaseDesdeTareas:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref SgBaseDatos
+      Description: !Sub MySQL desde las tareas ${Ambiente}
+      IpProtocol: tcp
+      FromPort: 3306
+      ToPort: 3306
+      SourceSecurityGroupId: !Ref SgTareas
+
+  GrupoDestino:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      Name: !Sub gd-biblioteca-${Ambiente}
+      TargetType: ip
+      Protocol: HTTP
+      Port: 3000
+      VpcId: !Ref VpcId
+      HealthCheckPath: /salud
+      HealthCheckIntervalSeconds: 15
+      HealthyThresholdCount: 2
+      UnhealthyThresholdCount: 3
+      Matcher: { HttpCode: '200' }
+      TargetGroupAttributes:
+        - { Key: deregistration_delay.timeout_seconds, Value: '20' }
+      Tags:
+        - { Key: proyecto, Value: biblioteca }
+        - { Key: equipo, Value: Up }
+        - { Key: ambiente, Value: !Ref Ambiente }
+
+Outputs:
+  Agrupamiento:
+    Value: !Ref Agrupamiento
+  Bitacoras:
+    Value: !Ref Bitacoras
+  RolEjecucionArn:
+    Value: !GetAtt RolEjecucion.Arn
+  RolTareaArn:
+    Value: !GetAtt RolTarea.Arn
+  SgTareas:
+    Value: !Ref SgTareas
+  GrupoDestinoArn:
+    Value: !Ref GrupoDestino

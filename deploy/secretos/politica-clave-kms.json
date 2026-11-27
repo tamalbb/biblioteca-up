@@ -1,0 +1,38 @@
+{
+  "Version": "2012-10-17",
+  "Id": "clave-biblioteca",
+  "Statement": [
+    {
+      "Sid": "LaCuentaPuedeDelegarPorIAM",
+      "Effect": "Allow",
+      "Principal": { "AWS": "arn:aws:iam::596639492392:root" },
+      "Action": "kms:*",
+      "Resource": "*"
+    },
+    {
+      "Sid": "AdministrarLaClaveSoloSeguridad",
+      "Effect": "Allow",
+      "Principal": { "AWS": "ARN_DEL_RESPONSABLE_DE_SEGURIDAD" },
+      "Action": [
+        "kms:Describe*", "kms:List*", "kms:Get*", "kms:Create*", "kms:Put*", "kms:Update*",
+        "kms:Enable*", "kms:Disable*", "kms:Revoke*", "kms:TagResource", "kms:UntagResource",
+        "kms:ScheduleKeyDeletion", "kms:CancelKeyDeletion", "kms:RotateKeyOnDemand"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "UsarLaClaveSoloLaAppViaSecretsManager",
+      "Effect": "Allow",
+      "Principal": {
+        "AWS": [
+          "arn:aws:iam::596639492392:role/SistemaPrestamosBiblioteca-EC2-S3-Role",
+          "arn:aws:iam::596639492392:role/biblioteca-ecs-tarea",
+          "arn:aws:iam::596639492392:role/biblioteca-ecs-ejecucion"
+        ]
+      },
+      "Action": ["kms:Decrypt", "kms:DescribeKey"],
+      "Resource": "*",
+      "Condition": { "StringEquals": { "kms:ViaService": "secretsmanager.us-east-2.amazonaws.com" } }
+    }
+  ]
+}

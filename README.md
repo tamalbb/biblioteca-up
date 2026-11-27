@@ -1,6 +1,6 @@
 # Biblioteca Up
 
-Sistema de gestión de préstamos bibliotecarios con interfaz en React 18 y htm, servidor Node.js y PostgreSQL.
+Sistema de gestión de préstamos bibliotecarios con interfaz en React 18 y htm, servidor Node.js y MySQL en AWS.
 
 ## Cómo ejecutarlo
 
@@ -11,24 +11,34 @@ npm start
 
 Después visita `http://localhost:3000`. La primera vez, el sistema pide crear la cuenta administradora.
 
-Sin `DATABASE_URL`, en desarrollo los datos se guardan con PGlite en `.data/` y los correos aparecen en la consola. `.env.example` lista la configuración; en producción son obligatorias `DATABASE_URL`, `APP_URL` con https, `SETUP_TOKEN`, `SMTP_URL` y `MAIL_FROM`.
+Sin `DATABASE_URL`, en desarrollo los datos se guardan con PGlite en `.data/`, las imágenes en esa misma base y los correos aparecen en la consola. `.env.example` lista la configuración; en producción son obligatorias `DATABASE_URL`, `APP_URL` con https, `SETUP_TOKEN`, `SMTP_URL` y `MAIL_FROM`.
+
+Para probarlo con datos de ejemplo, carga la base local vacía con el servidor apagado: `npm run demo`. Las cuentas y su contraseña están en `server/demo.js`. No funciona en producción.
 
 ## Funcionamiento
 
 - El servidor ejecuta las reglas de `assets/js/core` y toma el actor siempre de la sesión.
-- Las escrituras se serializan con un bloqueo de PostgreSQL. Cada usuario recibe únicamente sus propios datos.
+- Las escrituras se serializan con un bloqueo en la base de datos, también entre varios servidores. Cada usuario recibe únicamente sus propios datos.
 - La interfaz consulta cambios cada 20 segundos y al volver a la pestaña.
 - La revisión de préstamos corre cada hora y los correos salen desde una bandeja con reintentos.
 
 ## Publicación
 
-El `Dockerfile` sirve para cualquier servicio que ejecute contenedores. Necesitas:
+La guía para AWS, con EC2, balanceador, autoescalado, RDS MySQL y S3, está en [deploy/aws/README.md](deploy/aws/README.md). Las migraciones se aplican al arrancar.
 
-1. Una base PostgreSQL administrada con respaldos automáticos activados.
-2. Un proveedor de correo con acceso SMTP y un remitente verificado.
-3. Un servicio de hosting con https y estas variables: `DATABASE_URL`, `DATABASE_SSL`, `APP_URL`, `APP_TIMEZONE`, `SETUP_TOKEN`, `SMTP_URL`, `MAIL_FROM` y `TRUST_PROXY=1`.
+### Prácticas 10 a 16
 
-El servicio debe usar `/health` como comprobación de estado. Las migraciones se aplican al arrancar. Al abrir el sistema por primera vez, crea la cuenta administradora con el código de `SETUP_TOKEN`.
+| Práctica | Archivos |
+| --- | --- |
+| 10 · Contenedor | `Dockerfile`, `.dockerignore`, `docker-compose.yml` |
+| 11 · ECS Fargate | `deploy/ecs/` |
+| 12 · Infraestructura como código | `infra/plataforma-contenedores.yaml` |
+| 13 · Monitoreo y alarmas | `infra/monitoreo.yaml` |
+| 14 · Cifrado y secretos | `server/db/secret.js`, `deploy/secretos/` (variable `DB_SECRET_ID`) |
+| 15 · Respaldo y restauración | `deploy/respaldo/` |
+| 16 · Integración y despliegue continuos | `.github/workflows/despliegue.yml`, `deploy/cicd/` |
+
+Cada carpeta trae su README con los comandos.
 
 ## Pruebas
 
@@ -36,7 +46,7 @@ El servicio debe usar `/health` como comprobación de estado. Las migraciones se
 npm test
 ```
 
-Ejecuta las pruebas de la lógica y las de la API. `pruebas/pruebas.html` corre las de la lógica en el navegador. El flujo de GitHub Actions ejecuta `npm test` en cada `push` y `pull request`.
+Ejecuta las pruebas de la lógica y las de la API. Para correr las de la API contra un servidor MySQL de pruebas, define `TEST_MYSQL_URL` con un usuario que pueda crear y borrar bases. `pruebas/pruebas.html` corre las de la lógica en el navegador. El flujo de GitHub Actions ejecuta `npm test` en cada `push` y `pull request`.
 
 ## Estructura
 

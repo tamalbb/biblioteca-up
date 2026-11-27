@@ -1,0 +1,53 @@
+{
+  "family": "biblioteca-up",
+  "networkMode": "awsvpc",
+  "requiresCompatibilities": ["FARGATE"],
+  "cpu": "256",
+  "memory": "512",
+  "runtimePlatform": { "operatingSystemFamily": "LINUX", "cpuArchitecture": "X86_64" },
+  "executionRoleArn": "arn:aws:iam::596639492392:role/biblioteca-ecs-ejecucion",
+  "taskRoleArn": "arn:aws:iam::596639492392:role/biblioteca-ecs-tarea",
+  "containerDefinitions": [
+    {
+      "name": "biblioteca",
+      "image": "596639492392.dkr.ecr.us-east-2.amazonaws.com/biblioteca-up:1.0.0",
+      "essential": true,
+      "portMappings": [{ "containerPort": 3000, "protocol": "tcp" }],
+      "environment": [
+        { "name": "NODE_ENV", "value": "production" },
+        { "name": "APP_TIMEZONE", "value": "America/Mazatlan" },
+        { "name": "AWS_REGION", "value": "us-east-2" },
+        { "name": "TRUST_PROXY", "value": "1" },
+        { "name": "S3_BUCKET", "value": "biblioteca-up-596639492392" },
+        { "name": "DB_SECRET_ID", "value": "biblioteca/db" }
+      ],
+      "secrets": [
+        { "name": "APP_URL", "valueFrom": "arn:aws:secretsmanager:us-east-2:596639492392:secret:biblioteca/produccion-SUFIJO:APP_URL::" },
+        { "name": "SETUP_TOKEN", "valueFrom": "arn:aws:secretsmanager:us-east-2:596639492392:secret:biblioteca/produccion-SUFIJO:SETUP_TOKEN::" },
+        { "name": "SMTP_URL", "valueFrom": "arn:aws:secretsmanager:us-east-2:596639492392:secret:biblioteca/produccion-SUFIJO:SMTP_URL::" },
+        { "name": "MAIL_FROM", "valueFrom": "arn:aws:secretsmanager:us-east-2:596639492392:secret:biblioteca/produccion-SUFIJO:MAIL_FROM::" }
+      ],
+      "healthCheck": {
+        "command": ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:3000/salud').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""],
+        "interval": 30,
+        "timeout": 5,
+        "retries": 3,
+        "startPeriod": 60
+      },
+      "stopTimeout": 20,
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "/ecs/biblioteca-up",
+          "awslogs-region": "us-east-2",
+          "awslogs-stream-prefix": "app"
+        }
+      }
+    }
+  ],
+  "tags": [
+    { "key": "proyecto", "value": "biblioteca" },
+    { "key": "equipo", "value": "Up" },
+    { "key": "ambiente", "value": "produccion" }
+  ]
+}

@@ -1,12 +1,34 @@
+# Práctica 10 · Lo que nunca debe copiarse a la imagen.
+
+# Dependencias descargadas: se instalan dentro de la imagen con npm ci.
+node_modules
+
+# Datos locales de PGlite y paquetes generados.
+.data
+releases
+
+# Credenciales y configuración local.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*respaldo*.json
+*backup*.json
+
+# Historial, editores y herramientas.
 .git
 .github
 .vscode
 .claude
-.data
-.env
-.env.*
-node_modules
+CLAUDE.md
+
+# Pruebas, documentación e infraestructura: no se ejecutan en el contenedor.
 pruebas
 server/test
+deploy
+infra
 *.md
-*.log
+docker-compose.yml
+Dockerfile
+.dockerignore

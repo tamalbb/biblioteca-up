@@ -4,7 +4,29 @@ const MAX_ATTEMPTS = 5;
 const BATCH_SIZE = 20;
 const STALE_SENDING_MINUTES = 10;
 
-function createMailer(config, logger) {
+/* SMTP_URL=ses envía con la API de Amazon SES usando el rol del servidor o de la tarea:
+   no hay usuario ni clave SMTP que guardar (práctica 14). */
+function createSesMailer(config, options) {
+  const sdk = (options && options.sdk) || require('@aws-sdk/client-sesv2');
+  const client = (options && options.client) || new sdk.SESv2Client({ region: config.awsRegion });
+  return {
+    send: function (mail) {
+      return client.send(new sdk.SendEmailCommand({
+        FromEmailAddress: config.mailFrom,
+        Destination: { ToAddresses: [mail.to] },
+        Content: {
+          Simple: {
+            Subject: { Data: mail.subject, Charset: 'UTF-8' },
+            Body: { Text: { Data: mail.body, Charset: 'UTF-8' } }
+          }
+        }
+      }));
+    }
+  };
+}
+
+function createMailer(config, logger, options) {
+  if (config.smtpUrl === 'ses') return createSesMailer(config, options);
   if (config.smtpUrl) {
     const transport = require('nodemailer').createTransport(config.smtpUrl);
     return {
@@ -21,23 +43,33 @@ function createMailer(config, logger) {
   };
 }
 
-/* Los correos se registran en la misma transacción que el cambio que los
-   origina y se envían después, con reintentos si el proveedor falla. */
+/* Cada servidor reserva correos distintos, así un mensaje no sale dos veces
+   aunque varias instancias revisen la bandeja al mismo tiempo. */
+function claimBatch(database, nowIso, staleIso) {
+  return database.tx(async function (q) {
+    const d = q.dialect;
+    const rows = (await q.query(
+      "SELECT id, to_email, subject, body, attempts FROM email_outbox WHERE (status = 'pending' AND next_attempt_at <= " + d.ts('?') +
+        ") OR (status = 'sending' AND next_attempt_at <= " + d.ts('?') + ') ORDER BY created_at LIMIT ' + BATCH_SIZE + ' FOR UPDATE SKIP LOCKED',
+      [nowIso, staleIso]
+    )).rows;
+    for (const row of rows) {
+      row.attempts = Number(row.attempts) + 1;
+      await q.query(
+        "UPDATE email_outbox SET status = 'sending', attempts = ?, next_attempt_at = " + d.ts('?') + ' WHERE id = ?',
+        [row.attempts, nowIso, row.id]
+      );
+    }
+    return rows;
+  });
+}
+
 async function deliverPending(database, mailer, now) {
+  const d = database.dialect;
   const at = new Date(now());
   const nowIso = at.toISOString();
   const staleIso = new Date(at.getTime() - STALE_SENDING_MINUTES * 60000).toISOString();
-  const batch = (await database.query(
-    `UPDATE email_outbox SET status = 'sending', attempts = attempts + 1, next_attempt_at = $1::text::timestamptz
-     WHERE id IN (
-       SELECT id FROM email_outbox
-       WHERE (status = 'pending' AND next_attempt_at <= $1::text::timestamptz)
-          OR (status = 'sending' AND next_attempt_at <= $2::text::timestamptz)
-       ORDER BY created_at LIMIT $3 FOR UPDATE SKIP LOCKED
-     )
-     RETURNING id, to_email, subject, body, attempts`,
-    [nowIso, staleIso, BATCH_SIZE]
-  )).rows;
+  const batch = await claimBatch(database, nowIso, staleIso);
 
   let sent = 0;
   for (const row of batch) {
@@ -45,20 +77,19 @@ async function deliverPending(database, mailer, now) {
       await mailer.send({ to: row.to_email, subject: row.subject, body: row.body });
       // El contenido deja de conservarse una vez entregado.
       await database.query(
-        `UPDATE email_outbox SET status = 'sent', sent_at = $2::text::timestamptz, body = '', last_error = NULL WHERE id = $1`,
-        [row.id, nowIso]
+        "UPDATE email_outbox SET status = 'sent', sent_at = " + d.ts('?') + ", body = '', last_error = NULL WHERE id = ?",
+        [nowIso, row.id]
       );
       sent++;
     } catch (err) {
-      const attempts = Number(row.attempts);
-      const retryAt = new Date(at.getTime() + attempts * attempts * 60000).toISOString();
+      const retryAt = new Date(at.getTime() + row.attempts * row.attempts * 60000).toISOString();
       await database.query(
-        `UPDATE email_outbox SET status = $2, next_attempt_at = $3::text::timestamptz, last_error = $4 WHERE id = $1`,
-        [row.id, attempts >= MAX_ATTEMPTS ? 'failed' : 'pending', retryAt, String(err && err.message || err).slice(0, 300)]
+        'UPDATE email_outbox SET status = ?, next_attempt_at = ' + d.ts('?') + ', last_error = ? WHERE id = ?',
+        [row.attempts >= MAX_ATTEMPTS ? 'failed' : 'pending', retryAt, String(err && err.message || err).slice(0, 300), row.id]
       );
     }
   }
   return sent;
 }
 
-module.exports = { createMailer: createMailer, deliverPending: deliverPending };
+module.exports = { createMailer: createMailer, createSesMailer: createSesMailer, deliverPending: deliverPending };

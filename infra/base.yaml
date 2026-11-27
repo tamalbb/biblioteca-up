@@ -1,0 +1,398 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Base del Sistema de Préstamos de Biblioteca (equipo Up) para las prácticas 10 a 16:
+  red de dos capas, base MySQL privada y cifrada, clave KMS propia, secreto de la app y bucket privado.
+  Pensada para el plan gratuito: sin NAT Gateway y con una sola zona para la base.
+
+Parameters:
+  ClaseBaseDatos:
+    Type: String
+    Default: db.t4g.micro
+  VersionMySQL:
+    Type: String
+    Default: '8.4.11'
+  RetencionRespaldos:
+    Type: Number
+    Default: 1
+    MinValue: 1
+    MaxValue: 35
+    Description: >
+      Días de respaldos automáticos (práctica 15). El plan gratuito rechaza más de 1 día
+      ("exceeds the maximum available to free tier customers"); con plan de pago se sube a 7.
+
+  RolPersonas:
+    Type: String
+    Default: managed/AccountFullAccessRole
+    Description: Rol (con su ruta) con el que los integrantes entran a la consola del proyecto.
+
+Resources:
+  # ---------- Red (dos capas, sin NAT) ----------
+  Red:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.0.0.0/16
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags: [{ Key: Name, Value: vpc-biblioteca }]
+
+  PuertaInternet:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags: [{ Key: Name, Value: igw-biblioteca }]
+
+  UnionPuerta:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref Red
+      InternetGatewayId: !Ref PuertaInternet
+
+  SubredPublicaA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Red
+      CidrBlock: 10.0.1.0/24
+      AvailabilityZone: !Select [0, !GetAZs '']
+      Tags: [{ Key: Name, Value: biblioteca-publica-a }]
+
+  SubredPublicaB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Red
+      CidrBlock: 10.0.4.0/24
+      AvailabilityZone: !Select [1, !GetAZs '']
+      Tags: [{ Key: Name, Value: biblioteca-publica-b }]
+
+  SubredPrivadaA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Red
+      CidrBlock: 10.0.2.0/24
+      AvailabilityZone: !Select [0, !GetAZs '']
+      Tags: [{ Key: Name, Value: biblioteca-privada-a }]
+
+  SubredPrivadaB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Red
+      CidrBlock: 10.0.3.0/24
+      AvailabilityZone: !Select [1, !GetAZs '']
+      Tags: [{ Key: Name, Value: biblioteca-privada-b }]
+
+  TablaPublica:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Red
+      Tags: [{ Key: Name, Value: rt-biblioteca-publica }]
+
+  RutaInternet:
+    Type: AWS::EC2::Route
+    DependsOn: UnionPuerta
+    Properties:
+      RouteTableId: !Ref TablaPublica
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref PuertaInternet
+
+  AsociarPublicaA:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: { SubnetId: !Ref SubredPublicaA, RouteTableId: !Ref TablaPublica }
+
+  AsociarPublicaB:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: { SubnetId: !Ref SubredPublicaB, RouteTableId: !Ref TablaPublica }
+
+  # Las subredes privadas no tienen ruta a internet: solo tráfico dentro de la VPC.
+  TablaPrivada:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Red
+      Tags: [{ Key: Name, Value: rt-biblioteca-privada }]
+
+  AsociarPrivadaA:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: { SubnetId: !Ref SubredPrivadaA, RouteTableId: !Ref TablaPrivada }
+
+  AsociarPrivadaB:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: { SubnetId: !Ref SubredPrivadaB, RouteTableId: !Ref TablaPrivada }
+
+  # Punto de enlace de puerta de enlace para S3: gratuito.
+  EnlaceS3:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref Red
+      ServiceName: !Sub com.amazonaws.${AWS::Region}.s3
+      VpcEndpointType: Gateway
+      RouteTableIds: [!Ref TablaPublica, !Ref TablaPrivada]
+
+  # ---------- Grupos de seguridad ----------
+  SgBalanceador:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: biblioteca-balanceador-sg
+      GroupDescription: Balanceador de la biblioteca, HTTP desde internet
+      # La entrada HTTP solo desde CloudFront la agrega la pila de la app (infra/app.yaml).
+      VpcId: !Ref Red
+
+  SgApp:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: biblioteca-app-sg
+      GroupDescription: Contenedores de la app, puerto 3000 solo desde el balanceador
+      VpcId: !Ref Red
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 3000, ToPort: 3000, SourceSecurityGroupId: !Ref SgBalanceador }
+
+  # Terminal de administración (CloudShell dentro de la VPC) para crear el usuario de la app y las pruebas.
+  SgAdministracion:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: biblioteca-administracion-sg
+      GroupDescription: CloudShell de administracion dentro de la VPC, sin entradas
+      VpcId: !Ref Red
+
+  SgBaseDatos:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: biblioteca-rds-sg
+      GroupDescription: MySQL solo desde la app y la terminal de administracion
+      VpcId: !Ref Red
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 3306, ToPort: 3306, SourceSecurityGroupId: !Ref SgApp }
+        - { IpProtocol: tcp, FromPort: 3306, ToPort: 3306, SourceSecurityGroupId: !Ref SgAdministracion }
+
+  # ---------- Cifrado (práctica 14) ----------
+  ClaveBiblioteca:
+    Type: AWS::KMS::Key
+    Properties:
+      Description: Biblioteca Up - cifrado de la base, los secretos y el bucket
+      EnableKeyRotation: true
+      KeyPolicy:
+        Version: '2012-10-17'
+        Statement:
+          # Las personas administran la clave, pero no pueden usarla para descifrar.
+          - Sid: AdministrarSinDescifrar
+            Effect: Allow
+            Principal: { AWS: !Sub 'arn:aws:iam::${AWS::AccountId}:root' }
+            Action:
+              - kms:CreateAlias
+              - kms:DeleteAlias
+              - kms:UpdateAlias
+              - kms:Describe*
+              - kms:List*
+              - kms:Get*
+              - kms:PutKeyPolicy
+              - kms:UpdateKeyDescription
+              - kms:EnableKey
+              - kms:DisableKey
+              - kms:EnableKeyRotation
+              - kms:DisableKeyRotation
+              - kms:RotateKeyOnDemand
+              - kms:TagResource
+              - kms:UntagResource
+              - kms:ScheduleKeyDeletion
+              - kms:CancelKeyDeletion
+            Resource: '*'
+          # Concesiones solo para servicios de AWS (RDS, Secrets Manager) que actúan en nombre de alguien.
+          - Sid: ConcesionesSoloParaServicios
+            Effect: Allow
+            Principal: { AWS: !Sub 'arn:aws:iam::${AWS::AccountId}:root' }
+            Action: [kms:CreateGrant, kms:ListGrants, kms:RevokeGrant]
+            Resource: '*'
+            Condition:
+              Bool: { 'kms:GrantIsForAWSResource': 'true' }
+          # La app usa la clave, solo a través de Secrets Manager y S3.
+          - Sid: UsoSoloDeLaApp
+            Effect: Allow
+            Principal: { AWS: !GetAtt RolApp.Arn }
+            Action: [kms:Decrypt, kms:GenerateDataKey, kms:DescribeKey]
+            Resource: '*'
+            Condition:
+              StringEquals:
+                'kms:ViaService':
+                  - !Sub 'secretsmanager.${AWS::Region}.amazonaws.com'
+                  - !Sub 's3.${AWS::Region}.amazonaws.com'
+          # Las personas pueden escribir versiones nuevas de un secreto (rotación, restauración),
+          # pero no leerlas: GenerateDataKey lo usa Secrets Manager para cifrar.
+          - Sid: PersonasEscribenSecretos
+            Effect: Allow
+            Principal: { AWS: !Sub 'arn:aws:iam::${AWS::AccountId}:role/${RolPersonas}' }
+            Action: kms:GenerateDataKey
+            Resource: '*'
+            Condition:
+              StringEquals: { 'kms:ViaService': !Sub 'secretsmanager.${AWS::Region}.amazonaws.com' }
+          # Única lectura para personas: la cuenta administradora de RDS (crear usuarios, restaurar).
+          - Sid: PersonasLeenSoloCuentaAdministradora
+            Effect: Allow
+            Principal: { AWS: !Sub 'arn:aws:iam::${AWS::AccountId}:role/${RolPersonas}' }
+            Action: kms:Decrypt
+            Resource: '*'
+            Condition:
+              StringEquals: { 'kms:ViaService': !Sub 'secretsmanager.${AWS::Region}.amazonaws.com' }
+              StringLike: { 'kms:EncryptionContext:SecretARN': !Sub 'arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:rds!db-*' }
+
+  # Rol de la aplicación (tarea de ECS, práctica 11). Es el único que puede leer biblioteca/db.
+  RolApp:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: biblioteca-ecs-tarea
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ecs-tasks.amazonaws.com }
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals: { 'aws:SourceAccount': !Ref AWS::AccountId }
+      Policies:
+        - PolicyName: app
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: LeerCredencialesDeLaBase
+                Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Sub 'arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:biblioteca/db-*'
+              - Sid: AdministrarImagenes
+                Effect: Allow
+                Action: [s3:GetObject, s3:PutObject, s3:DeleteObject]
+                Resource: !Sub 'arn:aws:s3:::biblioteca-up-${AWS::AccountId}/imagenes/*'
+              - Sid: DistinguirImagenInexistente
+                Effect: Allow
+                Action: s3:ListBucket
+                Resource: !Sub 'arn:aws:s3:::biblioteca-up-${AWS::AccountId}'
+                Condition:
+                  StringLike: { 's3:prefix': 'imagenes/*' }
+              - Sid: UsarLaClaveDelProyecto
+                Effect: Allow
+                Action: [kms:Decrypt, kms:GenerateDataKey]
+                Resource: !Sub 'arn:aws:kms:${AWS::Region}:${AWS::AccountId}:key/*'
+                Condition:
+                  StringEquals:
+                    'kms:ViaService':
+                      - !Sub 'secretsmanager.${AWS::Region}.amazonaws.com'
+                      - !Sub 's3.${AWS::Region}.amazonaws.com'
+      Tags:
+        - { Key: proyecto, Value: biblioteca }
+
+  AliasClave:
+    Type: AWS::KMS::Alias
+    Properties:
+      AliasName: alias/biblioteca
+      TargetKeyId: !Ref ClaveBiblioteca
+
+  # ---------- Base de datos (práctica 6 / 14 / 15) ----------
+  SubredesBaseDatos:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupName: biblioteca-subredes-db
+      DBSubnetGroupDescription: Subredes privadas de la base
+      SubnetIds: [!Ref SubredPrivadaA, !Ref SubredPrivadaB]
+
+  ParametrosBaseDatos:
+    Type: AWS::RDS::DBParameterGroup
+    Properties:
+      Description: Biblioteca - exige TLS en todas las conexiones
+      Family: mysql8.4
+      Parameters:
+        require_secure_transport: '1'
+
+  BaseDatos:
+    Type: AWS::RDS::DBInstance
+    DeletionPolicy: Snapshot
+    UpdateReplacePolicy: Snapshot
+    Properties:
+      DBInstanceIdentifier: biblioteca-db
+      Engine: mysql
+      EngineVersion: !Ref VersionMySQL
+      DBInstanceClass: !Ref ClaseBaseDatos
+      AllocatedStorage: '20'
+      StorageType: gp2
+      StorageEncrypted: true
+      KmsKeyId: !Ref ClaveBiblioteca
+      DBName: biblioteca
+      MasterUsername: admin_biblioteca
+      ManageMasterUserPassword: true
+      MasterUserSecret:
+        KmsKeyId: !Ref ClaveBiblioteca
+      DBSubnetGroupName: !Ref SubredesBaseDatos
+      VPCSecurityGroups: [!Ref SgBaseDatos]
+      DBParameterGroupName: !Ref ParametrosBaseDatos
+      PubliclyAccessible: false
+      MultiAZ: false
+      BackupRetentionPeriod: !Ref RetencionRespaldos
+      PreferredBackupWindow: '09:00-09:30'
+      CopyTagsToSnapshot: true
+      DeletionProtection: false
+      AutoMinorVersionUpgrade: true
+
+  # Credenciales del usuario de la app, generadas por Secrets Manager y cifradas con la clave propia.
+  SecretoApp:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: biblioteca/db
+      Description: Usuario biblioteca_app de RDS, formato de RDS
+      KmsKeyId: !Ref ClaveBiblioteca
+      GenerateSecretString:
+        SecretStringTemplate: !Sub
+          - '{"engine":"mysql","host":"${Servidor}","port":3306,"username":"biblioteca_app","dbname":"biblioteca"}'
+          - { Servidor: !GetAtt BaseDatos.Endpoint.Address }
+        GenerateStringKey: password
+        PasswordLength: 32
+        ExcludePunctuation: true
+
+  # Defensa adicional: nadie más que el rol de la app puede leer el valor del secreto.
+  PoliticaSecretoApp:
+    Type: AWS::SecretsManager::ResourcePolicy
+    Properties:
+      SecretId: !Ref SecretoApp
+      BlockPublicPolicy: true
+      ResourcePolicy:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: SoloLaAppLeeElValor
+            Effect: Deny
+            Principal: '*'
+            Action: secretsmanager:GetSecretValue
+            Resource: '*'
+            Condition:
+              StringNotEquals: { 'aws:PrincipalArn': !GetAtt RolApp.Arn }
+
+  # ---------- Archivos ----------
+  Bucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub biblioteca-up-${AWS::AccountId}
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: aws:kms
+              KMSMasterKeyID: !GetAtt ClaveBiblioteca.Arn
+            BucketKeyEnabled: true
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      VersioningConfiguration: { Status: Enabled }
+      LifecycleConfiguration:
+        Rules:
+          - Id: limpiar-versiones-viejas
+            Status: Enabled
+            NoncurrentVersionExpiration: { NoncurrentDays: 30 }
+
+Outputs:
+  VpcId: { Value: !Ref Red, Export: { Name: !Sub '${AWS::StackName}-VpcId' } }
+  SubredesPublicas: { Value: !Join [',', [!Ref SubredPublicaA, !Ref SubredPublicaB]], Export: { Name: !Sub '${AWS::StackName}-SubredesPublicas' } }
+  SubredesPrivadas: { Value: !Join [',', [!Ref SubredPrivadaA, !Ref SubredPrivadaB]] }
+  SgBalanceador: { Value: !Ref SgBalanceador, Export: { Name: !Sub '${AWS::StackName}-SgBalanceador' } }
+  SgApp: { Value: !Ref SgApp, Export: { Name: !Sub '${AWS::StackName}-SgApp' } }
+  SgAdministracion: { Value: !Ref SgAdministracion }
+  SgBaseDatos: { Value: !Ref SgBaseDatos }
+  ClaveArn: { Value: !GetAtt ClaveBiblioteca.Arn }
+  BaseDatosEndpoint: { Value: !GetAtt BaseDatos.Endpoint.Address }
+  SecretoMaestroArn: { Value: !GetAtt BaseDatos.MasterUserSecret.SecretArn }
+  SecretoAppArn: { Value: !Ref SecretoApp }
+  RolAppArn: { Value: !GetAtt RolApp.Arn, Export: { Name: !Sub '${AWS::StackName}-RolAppArn' } }
+  Bucket: { Value: !Ref Bucket }

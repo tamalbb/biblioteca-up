@@ -31,7 +31,15 @@ function loadConfig(env) {
     appOrigin: new URL(appUrl).origin,
     timezone: timezone,
     databaseUrl: source.DATABASE_URL || '',
-    databaseSsl: source.DATABASE_SSL || '',
+    // Con DB_SECRET_ID la base es RDS: TLS verificado con la CA de Amazon RDS por omisión.
+    databaseSsl: source.DATABASE_SSL || (source.DB_SECRET_ID ? 'rds' : ''),
+    databasePoolSize: Number(source.DATABASE_POOL_SIZE) || 5,
+    // Práctica 14: nombre o ARN del secreto con las credenciales de RDS. Si se define,
+    // tiene prioridad sobre DATABASE_URL y las credenciales se leen en tiempo de ejecución.
+    dbSecretId: source.DB_SECRET_ID || '',
+    dbSecretRefreshMinutes: source.DB_SECRET_REFRESH_MINUTES === undefined ? 5 : Number(source.DB_SECRET_REFRESH_MINUTES),
+    s3Bucket: source.S3_BUCKET || '',
+    awsRegion: source.AWS_REGION || 'us-east-2',
     localDataDir: source.LOCAL_DATA_DIR || path.join(ROOT, '.data', 'postgres'),
     setupToken: source.SETUP_TOKEN || '',
     smtpUrl: source.SMTP_URL || '',
@@ -52,7 +60,7 @@ function loadConfig(env) {
 
   if (production) {
     const missing = [];
-    if (!config.databaseUrl) missing.push('DATABASE_URL');
+    if (!config.databaseUrl && !config.dbSecretId) missing.push('DATABASE_URL o DB_SECRET_ID');
     if (!config.setupToken) missing.push('SETUP_TOKEN');
     if (!config.smtpUrl) missing.push('SMTP_URL');
     if (!source.MAIL_FROM) missing.push('MAIL_FROM');

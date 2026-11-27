@@ -1,0 +1,136 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Práctica 13 · Observabilidad del Sistema de Préstamos de Biblioteca (equipo Up):
+  tablero con cinco gráficas, alarmas con aviso por correo y métrica de errores de la app.
+
+Parameters:
+  CorreoEquipo:
+    Type: String
+    Description: Correo del equipo que recibe las alarmas (hay que confirmar la suscripción).
+  Balanceador:
+    Type: String
+    Description: Nombre completo del balanceador, la parte "app/balanceador-biblioteca/xxxx" de su ARN.
+  GrupoDestino:
+    Type: String
+    Description: Nombre completo del grupo destino, la parte "targetgroup/nombre/xxxx" de su ARN.
+  Agrupamiento:
+    Type: String
+    Default: biblioteca-up
+  Servicio:
+    Type: String
+    Default: biblioteca-web
+  BaseDatos:
+    Type: String
+    Default: biblioteca-db
+  BitacorasApp:
+    Type: String
+    Default: /ecs/biblioteca-up
+    Description: Grupo de bitácoras de la app (en EC2, el que configure el agente de CloudWatch).
+
+Resources:
+  Avisos:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: biblioteca-alarmas
+      Tags:
+        - { Key: proyecto, Value: biblioteca }
+        - { Key: equipo, Value: Up }
+        - { Key: ambiente, Value: produccion }
+
+  AvisoCorreo:
+    Type: AWS::SNS::Subscription
+    Properties:
+      TopicArn: !Ref Avisos
+      Protocol: email
+      Endpoint: !Ref CorreoEquipo
+
+  # Alarma principal: sin servidores sanos detrás del balanceador, nadie puede usar el sistema.
+  AlarmaSinServidoresSanos:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: biblioteca-sin-servidores-sanos
+      AlarmDescription: >
+        Menos de 1 destino sano durante 2 minutos seguidos. Procedimiento en el reporte de la práctica 13.
+      Namespace: AWS/ApplicationELB
+      MetricName: HealthyHostCount
+      Dimensions:
+        - { Name: LoadBalancer, Value: !Ref Balanceador }
+        - { Name: TargetGroup, Value: !Ref GrupoDestino }
+      Statistic: Minimum
+      Period: 60
+      EvaluationPeriods: 2
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      AlarmActions: [!Ref Avisos]
+      OKActions: [!Ref Avisos]
+
+  # Alarma secundaria: la app responde, pero con errores internos.
+  AlarmaErrores5xx:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: biblioteca-errores-5xx
+      AlarmDescription: Diez o más respuestas 5xx de la app en 5 minutos.
+      Namespace: AWS/ApplicationELB
+      MetricName: HTTPCode_Target_5XX_Count
+      Dimensions:
+        - { Name: LoadBalancer, Value: !Ref Balanceador }
+        - { Name: TargetGroup, Value: !Ref GrupoDestino }
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 10
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Avisos]
+
+  # Fastify escribe bitácoras JSON; nivel 50 = error (incluye "Falló la tarea programada").
+  ErroresApp:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref BitacorasApp
+      FilterPattern: '{ $.level >= 50 }'
+      MetricTransformations:
+        - MetricNamespace: Biblioteca
+          MetricName: ErroresApp
+          MetricValue: '1'
+          DefaultValue: 0
+
+  Tablero:
+    Type: AWS::CloudWatch::Dashboard
+    Properties:
+      DashboardName: biblioteca-up
+      DashboardBody: !Sub |
+        {
+          "widgets": [
+            { "type": "metric", "x": 0, "y": 0, "width": 8, "height": 6,
+              "properties": { "title": "1. Servidores sanos (balanceador)", "region": "${AWS::Region}", "stat": "Minimum", "period": 60,
+                "metrics": [ [ "AWS/ApplicationELB", "HealthyHostCount", "LoadBalancer", "${Balanceador}", "TargetGroup", "${GrupoDestino}" ],
+                             [ ".", "UnHealthyHostCount", ".", ".", ".", "." ] ] } },
+            { "type": "metric", "x": 8, "y": 0, "width": 8, "height": 6,
+              "properties": { "title": "2. Peticiones y errores 5xx", "region": "${AWS::Region}", "stat": "Sum", "period": 60,
+                "metrics": [ [ "AWS/ApplicationELB", "RequestCount", "LoadBalancer", "${Balanceador}" ],
+                             [ ".", "HTTPCode_Target_5XX_Count", ".", "." ] ] } },
+            { "type": "metric", "x": 16, "y": 0, "width": 8, "height": 6,
+              "properties": { "title": "3. Tiempo de respuesta p95 (s)", "region": "${AWS::Region}", "stat": "p95", "period": 60,
+                "metrics": [ [ "AWS/ApplicationELB", "TargetResponseTime", "LoadBalancer", "${Balanceador}" ] ] } },
+            { "type": "metric", "x": 0, "y": 6, "width": 8, "height": 6,
+              "properties": { "title": "4. Cómputo: CPU y memoria del servicio (%)", "region": "${AWS::Region}", "stat": "Average", "period": 60,
+                "metrics": [ [ "AWS/ECS", "CPUUtilization", "ClusterName", "${Agrupamiento}", "ServiceName", "${Servicio}" ],
+                             [ ".", "MemoryUtilization", ".", ".", ".", "." ] ] } },
+            { "type": "metric", "x": 8, "y": 6, "width": 8, "height": 6,
+              "properties": { "title": "5. Base de datos: CPU (%) y conexiones", "region": "${AWS::Region}", "stat": "Average", "period": 60,
+                "metrics": [ [ "AWS/RDS", "CPUUtilization", "DBInstanceIdentifier", "${BaseDatos}" ],
+                             [ ".", "DatabaseConnections", ".", ".", { "yAxis": "right" } ] ] } },
+            { "type": "metric", "x": 16, "y": 6, "width": 8, "height": 6,
+              "properties": { "title": "6. Base de datos: espacio libre y errores de la app", "region": "${AWS::Region}", "period": 300,
+                "metrics": [ [ "AWS/RDS", "FreeStorageSpace", "DBInstanceIdentifier", "${BaseDatos}", { "stat": "Minimum" } ],
+                             [ "Biblioteca", "ErroresApp", { "stat": "Sum", "yAxis": "right" } ] ] } }
+          ]
+        }
+
+Outputs:
+  TemaAvisos:
+    Value: !Ref Avisos
+  Tablero:
+    Value: !Sub https://${AWS::Region}.console.aws.amazon.com/cloudwatch/home?region=${AWS::Region}#dashboards:name=biblioteca-up

@@ -1,0 +1,30 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "LeerVersiones",
+      "Effect": "Allow",
+      "Action": "s3:GetObject",
+      "Resource": "arn:aws:s3:::biblioteca-up-596639492392/releases/*"
+    },
+    {
+      "Sid": "AdministrarImagenes",
+      "Effect": "Allow",
+      "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
+      "Resource": "arn:aws:s3:::biblioteca-up-596639492392/imagenes/*"
+    },
+    {
+      "Sid": "DistinguirImagenInexistente",
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::biblioteca-up-596639492392",
+      "Condition": { "StringLike": { "s3:prefix": "imagenes/*" } }
+    },
+    {
+      "Sid": "LeerConfiguracion",
+      "Effect": "Allow",
+      "Action": "secretsmanager:GetSecretValue",
+      "Resource": "arn:aws:secretsmanager:us-east-2:596639492392:secret:biblioteca/produccion-*"
+    }
+  ]
+}

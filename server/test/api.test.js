@@ -8,7 +8,9 @@ const config = Object.assign(loadConfig({
   NODE_ENV: 'test', APP_URL: 'http://biblio.test', APP_TIMEZONE: 'America/Mazatlan', SETUP_TOKEN: 'codigo-instalacion'
 }), { scryptCost: 1024, globalRateLimit: 100000, authRateLimit: 100000 });
 
-const { createPglite } = require('../db/database');
+const crypto = require('crypto');
+const { createPglite, openDatabase, mysqlDialect, toPostgresParams } = require('../db/database');
+const { createS3Images } = require('../images');
 const { createContext, buildApp, COOKIE } = require('../app');
 const { deliverPending } = require('../mail');
 const { runMaintenance } = require('../jobs');
@@ -17,12 +19,39 @@ const PASSWORD = 'Biblioteca2026';
 const PNG = 'data:image/png;base64,iVBORw0KGgo=';
 const DAY = 86400000;
 
+/* Por omisión las pruebas usan PGlite. Con TEST_MYSQL_URL (un servidor MySQL de
+   pruebas) cada una corre en su propia base temporal. */
+async function createTestDatabase() {
+  const adminUrl = process.env.TEST_MYSQL_URL;
+  if (!adminUrl) return createPglite();
+  const mysql = require('mysql2/promise');
+  const name = 'prueba_' + crypto.randomBytes(6).toString('hex');
+  const admin = await mysql.createConnection(adminUrl);
+  await admin.query('CREATE DATABASE ' + name);
+  const url = new URL(adminUrl);
+  url.pathname = '/' + name;
+  const database = await openDatabase({ databaseUrl: url.toString(), databasePoolSize: 8 });
+  const close = database.close;
+  database.close = async function () {
+    await close();
+    await admin.query('DROP DATABASE ' + name);
+    await admin.end();
+  };
+  return database;
+}
+
 async function setup(overrides) {
-  const database = await createPglite();
+  const database = await createTestDatabase();
   const clock = { at: new Date('2026-11-11T17:00:00Z').getTime() };
   const sent = [];
   const mailer = { fail: false, send: async function (mail) { if (mailer.fail) throw new Error('SMTP caído'); sent.push(mail); } };
-  const options = { config: Object.assign({}, config, overrides), database: database, mailer: mailer, now: function () { return clock.at; } };
+  const options = {
+    config: Object.assign({}, config, overrides),
+    database: database,
+    mailer: mailer,
+    images: overrides && overrides.images,
+    now: function () { return clock.at; }
+  };
   const ctx = await createContext(options);
   const app = await buildApp(ctx, { logger: false });
 
@@ -43,7 +72,7 @@ async function setup(overrides) {
   let seq = 0;
   async function verificationToken(email) {
     const rows = (await database.query(
-      `SELECT body FROM email_outbox WHERE to_email = $1 AND body LIKE '%verificar?token=%' ORDER BY created_at DESC`, [email]
+      'SELECT body FROM email_outbox WHERE to_email = ? AND body LIKE ? ORDER BY created_at DESC, id', [email, '%verificar?token=%']
     )).rows;
     return rows.length ? /token=([\w-]+)/.exec(rows[0].body)[1] : null;
   }
@@ -178,7 +207,7 @@ suite('el flujo completo de préstamo persiste aunque se reinicie el servidor', 
   const res = await app2.inject({ method: 'GET', url: '/api/state', cookies: { [COOKIE]: adm.token } });
   await app2.close();
   assert.equal(res.json().loans.find(function (l) { return l.id === request.id; }).status, 'devuelto');
-  const row = await t.database.query('SELECT status FROM loans WHERE id = $1', [request.id]);
+  const row = await t.database.query('SELECT status FROM loans WHERE id = ?', [request.id]);
   assert.equal(row.rows[0].status, 'devuelto');
   assert.ok(res.json().audit.some(function (a) { return a.action === 'libro devuelto'; }));
 });
@@ -190,8 +219,8 @@ suite('dos aprobaciones simultáneas no reservan el mismo ejemplar', async funct
   const [la, lb] = [await t.loan(a.token, bookId), await t.loan(b.token, bookId)];
   const results = await Promise.all([t.command(adm.token, 'approveLoan', la.id), t.command(adm.token, 'approveLoan', lb.id)]);
   assert.deepEqual(results.map(function (r) { return r.status; }).sort(), [200, 409]);
-  const held = await t.database.query(`SELECT count(*)::int AS n FROM loans WHERE status = 'aprobado'`);
-  assert.equal(held.rows[0].n, 1);
+  const held = await t.database.query(`SELECT COUNT(*) AS n FROM loans WHERE status = 'aprobado'`);
+  assert.equal(Number(held.rows[0].n), 1);
 });
 
 suite('una clave de solicitud no devuelve préstamos ajenos', async function (t) {
@@ -291,7 +320,7 @@ suite('la revisión automática funciona sin nadie conectado y avisa por correo'
   t.clock.at += 2 * DAY;
   assert.equal(await runMaintenance(t.ctx), 1);
   assert.equal(await runMaintenance(t.ctx), 0);
-  const row = await t.database.query('SELECT status FROM loans WHERE id = $1', [request.id]);
+  const row = await t.database.query('SELECT status FROM loans WHERE id = ?', [request.id]);
   assert.equal(row.rows[0].status, 'cancelado');
   await deliverPending(t.database, t.mailer, t.ctx.now);
   assert.deepEqual(t.sent.map(function (m) { return m.to; }), [user.email]);
@@ -300,7 +329,7 @@ suite('la revisión automática funciona sin nadie conectado y avisa por correo'
 
 suite('los correos fallidos se reintentan y no conservan el contenido al enviarse', async function (t) {
   const user = await t.visitor();
-  const total = (await t.database.query('SELECT count(*)::int AS n FROM email_outbox')).rows[0].n;
+  const total = Number((await t.database.query('SELECT COUNT(*) AS n FROM email_outbox')).rows[0].n);
   assert.ok(total >= 2);
   t.mailer.fail = true;
   assert.equal(await deliverPending(t.database, t.mailer, t.ctx.now), 0);
@@ -391,7 +420,7 @@ suite('cambiar el correo exige confirmarlo y avisa a la dirección anterior', as
   assert.equal((await t.command(user.token, 'updateProfile', { email: 'nuevo@correo.mx' })).status, 200);
   assert.equal((await t.state(user.token)).users[0].emailVerified, false);
   assert.equal((await t.command(user.token, 'requestLoan', Object.assign({ bookId: bookId }, t.dates()))).status, 422);
-  const notice = await t.database.query(`SELECT 1 FROM email_outbox WHERE to_email = $1 AND subject LIKE 'Cambio de correo%'`, [user.email]);
+  const notice = await t.database.query(`SELECT 1 AS found FROM email_outbox WHERE to_email = ? AND subject LIKE 'Cambio de correo%'`, [user.email]);
   assert.equal(notice.rows.length, 1);
   assert.equal((await t.call('POST', '/api/password/reset', { body: { token: resetToken, password: 'Robada2027' } })).status, 422,
     'el enlace enviado al correo anterior deja de servir');
@@ -449,14 +478,68 @@ suite('el historial compartido se persiste y no se puede alterar por accidente',
   await t.command(adm.token, 'returnLoan', request.id, {});
   const note = (await t.state(user.token)).notifications.find(function (n) { return !n.read; });
   assert.equal((await t.command(user.token, 'markNotificationRead', note.id)).status, 200);
-  const stored = await t.database.query('SELECT data FROM notifications WHERE id = $1', [note.id]);
+  const stored = await t.database.query('SELECT data FROM notifications WHERE id = ?', [note.id]);
   assert.equal(stored.rows[0].data.read, true);
   await assert.rejects(t.ctx.engine.write(null, function (api) {
     api.B.store.transaction(function (draft) {
       draft.loans.find(function (l) { return l.id === request.id; }).status = 'entregado';
     });
   }), TypeError);
-  assert.equal((await t.database.query('SELECT status FROM loans WHERE id = $1', [request.id])).rows[0].status, 'devuelto');
+  assert.equal((await t.database.query('SELECT status FROM loans WHERE id = ?', [request.id])).rows[0].status, 'devuelto');
+});
+
+function fakeS3() {
+  const objects = new Map();
+  const command = function (kind) { return function (input) { this.kind = kind; this.input = input; }; };
+  const sdk = {
+    PutObjectCommand: command('put'), HeadObjectCommand: command('head'),
+    GetObjectCommand: command('get'), DeleteObjectCommand: command('delete')
+  };
+  const client = {
+    send: async function (cmd) {
+      const key = cmd.input.Key;
+      if (cmd.kind === 'put') { objects.set(key, cmd.input); return {}; }
+      if (cmd.kind === 'delete') { objects.delete(key); return {}; }
+      const stored = objects.get(key);
+      if (!stored) throw Object.assign(new Error('no existe'), { name: 'NotFound' });
+      return cmd.kind === 'head'
+        ? { ContentType: stored.ContentType }
+        : { Body: { transformToByteArray: async function () { return stored.Body; } } };
+    }
+  };
+  return { objects: objects, images: createS3Images({ bucket: 'bucket-prueba', sdk: sdk, client: client }) };
+}
+
+const s3 = fakeS3();
+suite('con bucket, las imágenes se guardan cifradas en S3 y se sirven con sesión', async function (t) {
+  const adm = await t.admin();
+  const bookId = await t.book(adm.token, 1, { cover: PNG });
+  const url = (await t.state(adm.token)).books.find(function (b) { return b.id === bookId; }).cover;
+  const stored = s3.objects.get('imagenes/' + url.split('/').pop());
+  assert.equal(stored.Bucket, 'bucket-prueba');
+  assert.equal(stored.ServerSideEncryption, 'AES256');
+  assert.equal((await t.database.query('SELECT COUNT(*) AS n FROM images')).rows[0].n * 1, 0);
+  assert.equal((await t.call('GET', url)).status, 401);
+  const image = await t.call('GET', url, { token: adm.token });
+  assert.equal(image.status, 200);
+  assert.equal(image.raw.headers['content-type'], 'image/png');
+  assert.equal((await t.command(adm.token, 'updateBook', bookId, { cover: null })).status, 200);
+  assert.equal(s3.objects.size, 0);
+  assert.equal((await t.call('GET', url, { token: adm.token })).status, 404);
+}, { images: s3.images });
+
+suite('responde a la revisión de salud del balanceador', async function (t) {
+  const res = await t.call('GET', '/salud');
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body, { status: 'ok' });
+});
+
+test('genera sentencias válidas para cada motor', function () {
+  assert.equal(toPostgresParams('a = ? AND b = ?'), 'a = $1 AND b = $2');
+  assert.equal(mysqlDialect.upsert('t', [['id', '?'], ['v', 'CAST(? AS JSON)']], 'id', ['v']),
+    'INSERT INTO t (id, v) VALUES (?, CAST(? AS JSON)) AS nuevo ON DUPLICATE KEY UPDATE v = nuevo.v');
+  assert.equal(mysqlDialect.insertIgnore('t', [['id', '1']]), 'INSERT IGNORE INTO t (id) VALUES (1)');
+  assert.equal(mysqlDialect.quote('key'), '`key`');
 });
 
 suite('publica la interfaz sin exponer el resto del proyecto', async function (t) {
@@ -483,7 +566,7 @@ suite('informa la revisión de datos y la sesión actual', async function (t) {
 });
 
 suite('los errores internos no revelan detalles', async function (t) {
-  await t.database.exec('DROP TABLE sessions CASCADE');
+  await t.database.exec('DROP TABLE sessions');
   const res = await t.call('GET', '/api/state', { token: 'cualquiera' });
   assert.equal(res.status, 500);
   assert.equal(res.body.error.code, 'INTERNAL');

@@ -13,6 +13,7 @@ const { publicUser, stateFor } = require('./domain/views');
 const { queueEmail } = require('./domain/repository');
 const { createSessions, newToken, hashToken } = require('./auth/sessions');
 const { createVerification } = require('./auth/verification');
+const { createImages } = require('./images');
 
 const COOKIE = 'biblio_sid';
 const MAX_PASSWORD = 128;
@@ -41,7 +42,8 @@ async function createContext(options) {
   const now = options.now || Date.now;
   const core = createCore({ now: now, scryptCost: options.config.scryptCost });
   await migrate(options.database);
-  const engine = createEngine(options.database, core, now);
+  const images = options.images || createImages(options.config, options.database);
+  const engine = createEngine(options.database, core, now, images);
   await engine.initialize();
   return {
     config: options.config,
@@ -49,6 +51,7 @@ async function createContext(options) {
     mailer: options.mailer,
     now: now,
     core: core,
+    images: images,
     engine: engine,
     sessions: createSessions(options.config, now),
     verification: createVerification(options.config, now)
@@ -56,7 +59,7 @@ async function createContext(options) {
 }
 
 async function buildApp(ctx, options) {
-  const { config, database, engine, sessions, verification, core } = ctx;
+  const { config, database, engine, sessions, verification, core, images } = ctx;
   const { H } = core;
   const app = Fastify({
     logger: options && options.logger !== undefined ? options.logger : { level: config.logLevel },
@@ -156,10 +159,13 @@ async function buildApp(ctx, options) {
   app.get('/', sendIndex);
   app.get('/index.html', sendIndex);
 
-  app.get('/health', async function () {
+  // `/salud` es la ruta que revisa el balanceador de AWS.
+  async function health() {
     await database.query('SELECT 1');
     return { status: 'ok' };
-  });
+  }
+  app.get('/health', { config: { rateLimit: false } }, health);
+  app.get('/salud', { config: { rateLimit: false } }, health);
 
   app.get('/api/public', async function () {
     const read = await engine.read(null, function (api) {
@@ -278,10 +284,10 @@ async function buildApp(ctx, options) {
       const nowIso = engine.nowIso();
       const expires = new Date(ctx.now() + config.passwordResetMinutes * 60000).toISOString();
       await database.tx(async function (q) {
-        await q.query('DELETE FROM password_resets WHERE user_id = $1', [user.id]);
+        await q.query('DELETE FROM password_resets WHERE user_id = ?', [user.id]);
         await q.query(
-          `INSERT INTO password_resets (token_hash, user_id, created_at, expires_at)
-           VALUES ($1, $2, $3::text::timestamptz, $4::text::timestamptz)`,
+          'INSERT INTO password_resets (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ' +
+            q.dialect.ts('?') + ', ' + q.dialect.ts('?') + ')',
           [hashToken(token), user.id, nowIso, expires]
         );
         await queueEmail(q, {
@@ -324,15 +330,14 @@ async function buildApp(ctx, options) {
     }, {
       prepare: async function (q) {
         const found = await q.query(
-          `SELECT user_id FROM password_resets
-           WHERE token_hash = $1 AND used_at IS NULL AND expires_at > $2::text::timestamptz`,
+          'SELECT user_id FROM password_resets WHERE token_hash = ? AND used_at IS NULL AND expires_at > ' + q.dialect.ts('?'),
           [hash, engine.nowIso()]
         );
         H.assert(found.rows.length, 'El enlace no es válido o ya venció. Solicita uno nuevo.', 'RESET_INVALID');
         return found.rows[0].user_id;
       },
       after: async function (q, _result, userId) {
-        await q.query('UPDATE password_resets SET used_at = $2::text::timestamptz WHERE token_hash = $1', [hash, engine.nowIso()]);
+        await q.query('UPDATE password_resets SET used_at = ' + q.dialect.ts('?') + ' WHERE token_hash = ?', [engine.nowIso(), hash]);
         await sessions.revokeForUser(q, userId);
       }
     });
@@ -390,7 +395,7 @@ async function buildApp(ctx, options) {
         if (command.revokeTargetSessions) await sessions.revokeForUser(q, args[0]);
         if (!emailChange) return;
         // Un enlace enviado al correo anterior ya no debe dar acceso.
-        await q.query('DELETE FROM password_resets WHERE user_id = $1', [userId]);
+        await q.query('DELETE FROM password_resets WHERE user_id = ?', [userId]);
         await verification.consume(q, userId);
         if (!emailChange.verified) await verification.issue(q, emailChange.user);
         await queueEmail(q, {
@@ -407,18 +412,18 @@ async function buildApp(ctx, options) {
   app.get('/api/images/:key', async function (req, reply) {
     await requireSession(req);
     H.assert(/^img_[0-9a-f-]{36}$/.test(req.params.key), 'No se encontró la imagen.', 'IMAGE_NOT_FOUND');
-    const meta = await database.query('SELECT mime FROM images WHERE key = $1', [req.params.key]);
-    H.assert(meta.rows.length, 'No se encontró la imagen.', 'IMAGE_NOT_FOUND');
+    const mime = await images.mime(req.params.key);
+    H.assert(mime, 'No se encontró la imagen.', 'IMAGE_NOT_FOUND');
     // El navegador debe preguntar siempre: así respeta el cierre de sesión y
     // las imágenes borradas, también en computadoras compartidas.
     const etag = '"' + req.params.key + '"';
     reply.header('Cache-Control', 'private, no-cache');
     reply.header('ETag', etag);
     if (req.headers['if-none-match'] === etag) return reply.code(304).send();
-    const found = await database.query(`SELECT encode(content, 'base64') AS content FROM images WHERE key = $1`, [req.params.key]);
-    H.assert(found.rows.length, 'No se encontró la imagen.', 'IMAGE_NOT_FOUND');
-    reply.header('Content-Type', meta.rows[0].mime);
-    return reply.send(Buffer.from(found.rows[0].content, 'base64'));
+    const content = await images.read(req.params.key);
+    H.assert(content, 'No se encontró la imagen.', 'IMAGE_NOT_FOUND');
+    reply.header('Content-Type', mime);
+    return reply.send(content);
   });
 
   return app;

@@ -4,6 +4,7 @@ dist/
 build/
 coverage/
 .data/
+releases/
 
 # Secretos y configuración local
 .env
@@ -26,3 +27,7 @@ __pycache__/
 Thumbs.db
 desktop.ini
 .claude/
+
+*.zip
+*.tar.gz
+.vscode/
